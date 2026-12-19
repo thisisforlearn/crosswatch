@@ -98,7 +98,8 @@ int8_t lastLight = -1; // 0=off 1=red 2=green
 void setLight(int8_t s) {
   if (s == lastLight) return;
   lastLight = s;
-  if (s == 1)      { relay(PIN_GRN, false); delay(10); relay(PIN_RED, true); // break-before-make (mechanical relay release ~10ms) }
+  // Break-before-make: 10 ms dead time for mechanical relay release.
+  if (s == 1)      { relay(PIN_GRN, false); delay(10); relay(PIN_RED, true); }
   else if (s == 2) { relay(PIN_RED, false); delay(10); relay(PIN_GRN, true); }
   else             { relay(PIN_RED, false); relay(PIN_GRN, false); }
 }
@@ -199,14 +200,19 @@ bool parseState(const char* p, int len) {
 }
 
 WiFiClient gClient;
+char gUrl[128];
 char gReq[192];
+char respBuf[RESP_MAX + 1];
 
 bool pollController() {
   if (WiFi.status() != WL_CONNECTED) return false;
   int urlLen = snprintf(gUrl, sizeof(gUrl), "http://%s/api/s?l=%c&t=%d", CW_HOST, lightChar(), reportedSeconds(millis()));
   if (urlLen < 0 || urlLen >= (int)sizeof(gUrl)) { Serial.println("CW: poll URL truncated"); return false; }
   uint32_t t0 = millis();
-  if (!gClient.connect(CW_HOST, 80, POLL_CONN_MS)) { gClient.stop(); return false; }
+  IPAddress serverIp;
+  if (!WiFi.hostByName(CW_HOST, serverIp)) return false;
+  gClient.setTimeout(POLL_CONN_MS);
+  if (!gClient.connect(serverIp, 80, POLL_CONN_MS)) { gClient.stop(); return false; }
   int pathLen = snprintf(gReq, sizeof(gReq),
       "GET /api/s?l=%c&t=%d HTTP/1.1\r\nHost: %s\r\nX-Token: %s\r\nConnection: close\r\n\r\n",
       lightChar(), reportedSeconds(millis()), CW_HOST, CW_CTL_TOKEN);
