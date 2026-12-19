@@ -87,6 +87,10 @@ DEMO = r'''<script>
   }
 
   const demo = { acc: false, amb: false, stl: false, link: true, mute: false, accId: 0 };
+  // Fairness: after an axis crosses, the other axis gets priority, so no
+  // direction can starve (the vertical cars never moved without this).
+  let lastAxis = 'v';
+  let ticketCounter = 0;
 
   const cars = [
     { axis: 'h', dir:  1, lane: 196, pos: -80, v: 90, vmax: 175, color: '#eceae3' },
@@ -183,29 +187,41 @@ DEMO = r'''<script>
 
     // A car stops counting as crossing only once its body fully leaves the area.
     for (const c of cars){
-      if (c.crossing && !boxHits(carBox(c), zone)) c.crossing = false;
+      if (c.crossing && !boxHits(carBox(c), zone)) { c.crossing = false; c.ticket = undefined; }
     }
     let reserved = cars.some(function(c){ return c.crossing; });
+    const stopOf = function(c){ return c.axis === 'h' ? (c.dir > 0 ? 200 : 440) : (c.dir > 0 ? 120 : 360); };
+    const distOf = function(c){ return (stopOf(c) - c.pos) * c.dir; };
+    // Fair admission: at most one car enters, strict FIFO by ticket. A car
+    // gets its ticket when it first queues at the line, so no car can starve.
+    // d <= 3: a queued car snaps to exactly 3 px before the line.
+    if (!reserved && greenNow){
+      const elig = cars.filter(function(c){ const d = distOf(c); return !c.crossing && d <= 3 && d > -80; });
+      if (elig.length){
+        elig.forEach(function(c){ if (c.ticket === undefined) c.ticket = ++ticketCounter; });
+        elig.sort(function(a,b){ return a.ticket - b.ticket; });
+        elig[0].crossing = true; reserved = true;
+      }
+    }
 
     for (const c of cars){
-      const stop = c.axis === 'h' ? (c.dir > 0 ? 200 : 440) : (c.dir > 0 ? 120 : 360);
-      const dist = (stop - c.pos) * c.dir;
-      // A car may enter only when the light is green AND the junction is free.
-      if (!c.crossing && dist <= 0 && greenNow && !reserved){
-        c.crossing = true; reserved = true;   // committed: hold the junction
-      }
+      const stop = stopOf(c);
+      const dist = distOf(c);
       // Otherwise it brakes and queues exactly at the line (also when the
       // light just changed while it was rolling over the line). The lower
       // bound matters: a car that already crossed must never be pulled
       // back to the line (that was the blue-car teleport glitch).
       const holdAtLine = !c.crossing && ( !greenNow || reserved) && dist < 150 && dist > -80;
+      if (holdAtLine && c.ticket === undefined) c.ticket = ++ticketCounter;  // FIFO position while queued
       const target = holdAtLine ? Math.min(c.vmax, Math.max(0, dist * 2.2)) : c.vmax;
       c.v += (target - c.v) * Math.min(1, dt * 4);
       if (target === 0 && c.v < 2) c.v = 0;
       c.pos += c.v * dt * c.dir;
       if (holdAtLine){
         const after = (stop - c.pos) * c.dir;
-        if (after < 3){ c.pos = stop - 3 * c.dir; c.v = 0; }
+        // 8px: exponential braking is asymptotic and would otherwise creep
+        // forever just short of the line, starving this car from admission.
+        if (after < 8){ c.pos = stop - 3 * c.dir; c.v = 0; }
       }
       if (c.axis === 'h'){
         if (c.dir > 0 && c.pos > 730){ c.pos = -90; c.crossing = false; }
