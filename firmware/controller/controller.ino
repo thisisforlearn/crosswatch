@@ -10,10 +10,7 @@
 #include <Adafruit_GFX.h>
 #include "config.h"
 
-#ifndef USE_SH1106
-#define USE_SH1106
-#endif
-#ifdef USE_SH1106
+#if defined(USE_SH1106) && USE_SH1106
   #include <Adafruit_SH110X.h>
   Adafruit_SH1106G display(128, 64, &Wire, -1);
   #define OLED_WHITE SH110X_WHITE
@@ -71,6 +68,7 @@ bool     ambBlocked = false;
 uint8_t  accClearPolls = 0, ambClearPolls = 0;
 uint32_t lastOk = 0, lastPoll = 0, ambHoldUntil = 0, pollInterval = POLL_OK_MS;
 uint32_t accRedDwellUntil = 0;
+uint32_t lastCamOkAt = 0, ambWindowStart = 0, ambLastExit = 0;
 
 bool     rAmb = false, rAcc = false, rStl = false, rMute = false, rCam = true;
 String   rPlate = "----", rIp = "";
@@ -88,8 +86,8 @@ void relay(uint8_t pin, bool on) {
   if (on) { digitalWrite(pin, LOW); pinMode(pin, OUTPUT); }
   else    { pinMode(pin, INPUT); }   // relies on relay-board pull-up (see config.h.example)
 #else
-  pinMode(pin, OUTPUT);
   digitalWrite(pin, on ? RON : ROFF);
+  pinMode(pin, OUTPUT);
 #endif
 }
 
@@ -99,8 +97,8 @@ int8_t lastLight = -1; // 0=off 1=red 2=green
 void setLight(int8_t s) {
   if (s == lastLight) return;
   lastLight = s;
-  if (s == 1)      { relay(PIN_GRN, false); relay(PIN_RED, true); }
-  else if (s == 2) { relay(PIN_RED, false); relay(PIN_GRN, true); }
+  if (s == 1)      { relay(PIN_GRN, false); delay(2); relay(PIN_RED, true); }
+  else if (s == 2) { relay(PIN_RED, false); delay(2); relay(PIN_GRN, true); }
   else             { relay(PIN_RED, false); relay(PIN_GRN, false); }
 }
 
@@ -143,13 +141,14 @@ bool parseFieldUint(const char* p, int st, int en, uint32_t& out) {
   uint32_t v = 0;
   for (int i = st; i < en; i++) {
     if (p[i] < '0' || p[i] > '9') return false;
-    v = v * 10 + (uint32_t)(p[i] - '0');
-    if (v > 1000000UL) return false;
+    if (v > 400000000UL) { /* saturate below */ }
+    else v = v * 10 + (uint32_t)(p[i] - '0');
   }
   out = v; return true;
 }
 
 bool parseState(const char* p, int len) {
+  while (len > 0 && (p[len-1] == '\r' || p[len-1] == '\n' || p[len-1] == ' ')) len--;
   int st[10], en[10], n = 0, start = 0;
   for (int i = 0; i <= len; i++) {
     if (i == len || p[i] == ',') {
@@ -170,20 +169,22 @@ bool parseState(const char* p, int len) {
   uint32_t gMs, rMs;
   if (!parseFieldUint(p, st[6], en[6], gMs) || gMs < 3000 || gMs > 120000) return false;
   if (!parseFieldUint(p, st[7], en[7], rMs) || rMs < 3000 || rMs > 120000) return false;
-  uint32_t accIdV;
-  if (!parseFieldUint(p, st[9], en[9], accIdV)) return false;
+  uint32_t accIdV = 0;
+  // accId is advisory only — never let a blank/oversized accId kill the poll.
+  (void)parseFieldUint(p, st[9], en[9], accIdV);
 
   // Commit.
   rAmb = fl[0]; rAcc = fl[1]; rStl = fl[2]; rMute = fl[3]; rCam = fl[4];
   if ((int)rPlate.length() != en[3] - st[3] || memcmp(rPlate.c_str(), p + st[3], en[3] - st[3]) != 0)
-    rPlate.assign(p + st[3], (unsigned)(en[3] - st[3]));
+    rPlate = String(p + st[3], (unsigned)(en[3] - st[3]));
   if ((int)rIp.length() != en[4] - st[4] || memcmp(rIp.c_str(), p + st[4], en[4] - st[4]) != 0)
-    rIp.assign(p + st[4], (unsigned)(en[4] - st[4]));
+    rIp = String(p + st[4], (unsigned)(en[4] - st[4]));
   pendGreenMs = gMs; pendRedMs = rMs;
+  if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
+  if (ambClearPolls >= 3) { ambBlocked = false; ambWindowStart = 0; }
   if (rCam) {
+    lastCamOkAt = millis();
     if (rAcc) accClearPolls = 0; else if (accClearPolls < 250) accClearPolls++;
-    if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
-    if (ambClearPolls >= 3) ambBlocked = false;
     if (rAmb) ambHoldUntil = millis() + AMB_HOLD_MS;
   }
   lastOk = millis(); haveOk = true; link = true;
@@ -196,31 +197,35 @@ char gUrl[128];
 char respBuf[RESP_MAX + 1];
 
 bool pollController() {
-  if (WiFi.status() != WL_CONNECTED) return false;   // no backoff inflation pre-association
+  if (WiFi.status() != WL_CONNECTED) return false;
   int urlLen = snprintf(gUrl, sizeof(gUrl), "http://%s/api/s?l=%c&t=%d", CW_HOST, lightChar(), reportedSeconds(millis()));
   if (urlLen < 0 || urlLen >= (int)sizeof(gUrl)) { Serial.println("CW: poll URL truncated"); return false; }
-  gHttp.setTimeout(POLL_READ_MS);
-  gHttp.setConnectTimeout(POLL_CONN_MS);
+  uint32_t t0 = millis();
+  gHttp.setTimeout(POLL_READ_MS);   // ESP8266 HTTPClient has no setConnectTimeout; stream timeout bounds reads
   if (!gHttp.begin(gClient, gUrl)) { gHttp.end(); return false; }
   gHttp.addHeader("X-Token", CW_CTL_TOKEN);
   bool ok = false;
-  if (gHttp.GET() == 200) {
+  if (gHttp.GET() == 200 && millis() - t0 < POLL_TOTAL_MS) {
     int total = gHttp.getSize();
-    if (total > 0 && total <= RESP_MAX) {
-      Stream& stream = gHttp.getStream();
-      int got = 0;
-      uint32_t t0 = millis();
-      while (got < total && millis() - t0 < POLL_TOTAL_MS) {
-        int avail = stream.available();
-        if (avail > 0) {
-          int want = avail < (total - got) ? avail : (total - got);
-          int rd = stream.readBytes(respBuf + got, want);
-          if (rd <= 0) break;
-          got += rd;
-        } else delay(1);
+    Stream& stream = gHttp.getStream();
+    int got = 0;
+    uint32_t lastByteAt = millis();
+    while (millis() - t0 < POLL_TOTAL_MS) {
+      if (total > 0 && got >= total) break;
+      if (got >= RESP_MAX) { got = -1; break; }
+      int avail = stream.available();
+      if (avail > 0) {
+        int want = avail < 32 ? avail : 32;
+        if (total > 0 && want > total - got) want = total - got;
+        int rd = stream.readBytes(respBuf + got, want);
+        if (rd <= 0) break;
+        got += rd; lastByteAt = millis();
+      } else {
+        if (total <= 0 && got > 0 && millis() - lastByteAt > 120) break; // unknown length: quiet gap = end
+        delay(1);
       }
-      if (got == total) ok = parseState(respBuf, got);
     }
+    if (got > 0 && (total <= 0 || got >= total)) ok = parseState(respBuf, got);
   }
   gHttp.end();
   return ok;
@@ -238,7 +243,7 @@ void updateBuzzer(uint32_t now) {
   buz(on);
 }
 
-int lastDrawSec = -1, lastDrawMode = -1, lastDrawLink = -1, lastDrawBlink = -1;
+int lastDrawSec = -1, lastDrawMode = -1, lastDrawLink = -1, lastDrawBlink = -1, lastDrawCam = -1, lastDrawStl = -1;
 String lastDrawPlate = "", lastDrawIp = "";
 
 void drawScreen(uint32_t now) {
@@ -246,7 +251,8 @@ void drawScreen(uint32_t now) {
   int sl = (mode == M_NORMAL) ? secondsLeft(now) : -1;
   int blink = (link && rCam && rStl) ? (int)((now / 400) % 2) : 0;
   if (sl == lastDrawSec && (int)mode == lastDrawMode && (link ? 1 : 0) == lastDrawLink &&
-      blink == lastDrawBlink && rPlate == lastDrawPlate && rIp == lastDrawIp) return;
+      blink == lastDrawBlink && (rCam ? 1 : 0) == lastDrawCam && (rStl ? 1 : 0) == lastDrawStl &&
+      rPlate == lastDrawPlate && rIp == lastDrawIp) return;
 
   display.clearDisplay();
   display.setTextColor(OLED_WHITE);
@@ -291,7 +297,7 @@ void drawScreen(uint32_t now) {
 
   // Commit redraw cache only after the frame actually went out.
   lastDrawSec = sl; lastDrawMode = (int)mode; lastDrawLink = link ? 1 : 0;
-  lastDrawBlink = blink; lastDrawPlate = rPlate; lastDrawIp = rIp;
+  lastDrawBlink = blink; lastDrawCam = rCam ? 1 : 0; lastDrawStl = rStl ? 1 : 0; lastDrawPlate = rPlate; lastDrawIp = rIp;
 }
 
 void setup() {
@@ -340,6 +346,8 @@ void loop() {
   else                                                          want = M_NORMAL;
 
   if (want != mode) {
+    if (mode == M_AMB && want != M_AMB) ambLastExit = now;
+    if (want == M_AMB && mode != M_AMB && (!ambWindowStart || now - ambLastExit > 15000)) ambWindowStart = now;
     if (mode == M_ACC && want == M_AMB) {           // never jump accident -> green directly
       want = M_NORMAL;
       accRedDwellUntil = now + 3000;
@@ -358,26 +366,27 @@ void loop() {
       break;
     case M_AMB:
       ph = PH_GRN;
-      if (now - modeStart > AMB_MAX_MS) {
+      if (ambWindowStart && now - ambWindowStart > AMB_MAX_MS) {
         ambBlocked = true;
         mode = M_NORMAL; modeStart = now;
         gotoPhase(PH_RED); setLight(1);           // drive the pins in the same branch
       } else setLight(2);
       break;
-    case M_ACC:
-      setLight(1);                                  // steady red while latched
-      if (!link && haveOk && now - lastOk > ACC_ESCAPE_MS) {
-        // Camera gone for good: drop the latch and fail-safe cycle.
-        accClearPolls = 3;
+    case M_ACC: {
+      uint32_t camDeadSince = lastCamOkAt ? lastCamOkAt : lastOk;
+      if (haveOk && camDeadSince && now - camDeadSince > ACC_ESCAPE_MS) {
+        // Camera silent too long: drop the latch, fail-safe cycle via RED dwell.
         mode = M_NORMAL; modeStart = now;
+        accRedDwellUntil = now + 3000;
         gotoPhase(PH_RED); setLight(1);
-      }
+      } else setLight(1);                            // steady red while latched
       break;
+    }
   }
 
   updateBuzzer(now);
 
-  if (now - lastPoll >= pollInterval) {
+  if (now - lastPoll >= pollInterval && WiFi.status() == WL_CONNECTED) {
     bool ok = pollController();
     lastPoll = millis();                            // measure from completion
     pollInterval = ok ? POLL_OK_MS : min(pollInterval * 2, (uint32_t)POLL_MAX_MS);

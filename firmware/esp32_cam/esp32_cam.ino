@@ -75,7 +75,7 @@ SemaphoreHandle_t mux;
 uint8_t *lastJpg, *accJpg, *sendBuf;
 const size_t JPG_CAP = 120 * 1024;
 size_t lastLen = 0, accLen = 0;
-float fps = 0;
+volatile float fps = 0;
 
 
 volatile bool accident = false;
@@ -106,11 +106,11 @@ uint32_t setGreenMs = 15000, setRedMs = 15000, setAmbCapMs = 45000;
 uint32_t ambStartAt = 0, pinFails = 0, pinLockUntil = 0;
 bool ambBlocked = false;
 int demVeh = 0, demMov = 0, demStop = 0, demWait = 0; uint32_t demAt = 0;
-bool secretsOk = true, servicesStarted = false;
+bool secretsOk = true, servicesStarted = false, ntpStarted = false, mdnsStarted = false;
 uint32_t lastFrameAt = 0, lastAmbHitAt = 0, ambBlockedAt = 0;
 struct IpFail { char ip[16]; uint8_t fails; uint32_t lockUntil; };
 IpFail ipFails[8]; int ipFailNext = 0;
-bool deadlineActive(uint32_t deadline, uint32_t now) { return (int32_t)(deadline - now) > 0; }
+bool deadlineActive(uint32_t deadline, uint32_t now) { return deadline != 0 && (int32_t)(deadline - now) > 0; }
 bool secretEq(const String& a, const char* b) {
   if (!b || !b[0] || a.length() != strlen(b)) return false;
   uint8_t d = 0;
@@ -157,7 +157,6 @@ bool listHas(const String& csv, const String& p) {
     while (en < len && b[en] != ',') en++;
     if (en > st) {
       if (tokenEq(b, st, en, p)) return true;
-      if (en - st == 4 && p.length() > 4 && memcmp(b + st, p.c_str() + p.length() - 4, 4) == 0) return true;
       if (FUZZY_MATCH) { String x = csv.substring(st, en); if (near1(x, p)) return true; }
     }
     st = en + 1;
@@ -181,9 +180,6 @@ String* listRef(const String& t, const char** key) {
   if (t == "puc")    { *key = "puc";    return &pucCsv; }
   return nullptr;
 }
-int plateFlags(const String& p) {            
-  return (listHasExactOnly(stolenCsv, p) ? 1 : 0) | (listHas(regCsv, p) ? 0 : 2) | (listHas(pucCsv, p) ? 0 : 4);
-}
 
 String ipStr() { return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("AP 192.168.4.1"); }
 bool ambNow() { return deadlineActive(ambUntil, millis()); }
@@ -201,20 +197,6 @@ void appendEscaped(String& out, const char* s) {
   }
 }
 void appendEscaped(String& out, const String& s) { appendEscaped(out, s.c_str()); }
-String jsonEsc(const String& s) {
-  String o; o.reserve(s.length() + 8);
-  for (unsigned i = 0; i < s.length(); i++) {
-    char c = s[i];
-    if (c == '"') o += "\\\"";
-    else if (c == '\\') o += "\\\\";
-    else if (c == '\n') o += "\\n";
-    else if (c == '\r') o += "\\r";
-    else if (c == '\t') o += "\\t";
-    else if ((unsigned char)c < 32) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
-    else o += c;
-  }
-  return o;
-}
 uint32_t clampMs(uint32_t v, uint32_t lo, uint32_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 bool demandFresh(uint32_t now) { return demAt && (now - demAt) < 6000; }
 uint32_t dynGreenMs(uint32_t now) {
@@ -237,9 +219,10 @@ void saveCounters() {
 void raiseAccident(const char* why) {
   if (accident) return;
   strlcpy(accWhy, why, sizeof(accWhy));
-  if (mux && lastJpg && accJpg) {
+  accLen = 0;
+  bool fresh = lastFrameAt && (millis() - lastFrameAt) <= 5000;
+  if (mux && lastJpg && accJpg && fresh) {
     xSemaphoreTake(mux, portMAX_DELAY);
-    accLen = 0;
     if (lastLen && lastLen <= JPG_CAP) { memcpy(accJpg, lastJpg, lastLen); accLen = lastLen; }
     xSemaphoreGive(mux);
   }
@@ -310,7 +293,7 @@ bool initCamera() {
     c.pin_sccb_sda = SIOD_GPIO_NUM; c.pin_sccb_scl = SIOC_GPIO_NUM;
     c.pin_pwdn = PWDN_GPIO_NUM; c.pin_reset = RESET_GPIO_NUM;
     c.xclk_freq_hz = 20000000;
-    c.jpeg_quality = 10;   // only used by native PIXFORMAT_JPEG attempts
+    c.jpeg_quality = 20;   // only used by native PIXFORMAT_JPEG attempts (lower = smaller)
     c.pixel_format = attempts[k].fmt;
     c.frame_size = attempts[k].size;
     c.fb_count = 2;
@@ -330,27 +313,52 @@ bool initCamera() {
 }
 
 
-IpFail* failSlot(const String& ip) {
+IpFail* failFind(const String& ip) {
   for (int i = 0; i < 8; i++) if (ipFails[i].ip[0] && ip.equals(ipFails[i].ip)) return &ipFails[i];
-  IpFail* f = &ipFails[ipFailNext];
-  ipFailNext = (ipFailNext + 1) % 8;
+  return nullptr;
+}
+IpFail* failSlot(const String& ip) {
+  uint32_t now = millis();
+  IpFail* f = failFind(ip);
+  if (f) return f;
+  for (int i = 0; i < 8; i++) if (!ipFails[i].ip[0]) { f = &ipFails[i]; break; }
+  if (!f) for (int i = 0; i < 8; i++) if (!deadlineActive(ipFails[i].lockUntil, now)) { f = &ipFails[i]; break; }
+  if (!f) return nullptr;
   memset(f, 0, sizeof(*f));
   strlcpy(f->ip, ip.c_str(), sizeof(f->ip));
   return f;
 }
+bool ipLocked(const String& ip) {
+  IpFail* f = failFind(ip);
+  return f && deadlineActive(f->lockUntil, millis());
+}
+void failRecord(const String& ip) {
+  IpFail* f = failSlot(ip);
+  if (f && ++f->fails >= 5) { f->lockUntil = millis() + 60000; f->fails = 0; }
+}
+void failReset(const String& ip) {
+  IpFail* f = failFind(ip);
+  if (f) f->fails = 0;
+}
 bool pinOkNoCount() {
-  return secretsOk && secretEq(server.header("X-Pin"), CW_ADMIN_PIN);
+  if (!secretsOk) return false;
+  String ip = server.client().remoteIP().toString();
+  if (ipLocked(ip)) return false;
+  String hdr = server.header("X-Pin");
+  if (!hdr.length()) return false;
+  if (secretEq(hdr, CW_ADMIN_PIN)) { failReset(ip); return true; }
+  failRecord(ip);
+  return false;
 }
 bool authed() {
   if (!secretsOk) { server.send(503, "text/plain", "secrets not configured"); return false; }
   String ip = server.client().remoteIP().toString();
-  IpFail* f = failSlot(ip);
-  uint32_t now = millis();
-  if (deadlineActive(f->lockUntil, now)) { server.send(429, "text/plain", "too many tries"); return false; }
+  if (ipLocked(ip)) { server.send(429, "text/plain", "too many tries"); return false; }
   String hdr = server.header("X-Pin");
   if (!hdr.length()) { server.send(401, "text/plain", "pin required"); return false; }
-  if (secretEq(hdr, CW_ADMIN_PIN)) { f->fails = 0; return true; }
-  if (++f->fails >= 5) { f->lockUntil = now + 60000; f->fails = 0; server.send(429, "text/plain", "locked, try later"); return false; }
+  if (secretEq(hdr, CW_ADMIN_PIN)) { failReset(ip); return true; }
+  failRecord(ip);
+  if (ipLocked(ip)) { server.send(429, "text/plain", "locked, try later"); return false; }
   server.send(403, "text/plain", "bad pin"); return false;
 }
 bool ctlAuthed() {
@@ -358,14 +366,11 @@ bool ctlAuthed() {
   server.send(401, "text/plain", "unauthorized");
   return false;
 }
-bool ctlAuthed() {
-  if (server.header("X-Token") == String(CW_CTL_TOKEN)) return true;
-  return authed();
-}
 void noCache() { server.sendHeader("Cache-Control", "no-store"); }
 
 void sendJpeg(uint8_t* src, size_t& lenRef) {
   if (!camOk || !mux) { server.send(503, "text/plain", "camera offline"); return; }
+  if (src == lastJpg && lastFrameAt && millis() - lastFrameAt > 10000) { server.send(503, "text/plain", "stale frame"); return; }
   xSemaphoreTake(mux, portMAX_DELAY);
   size_t len = lenRef;
   bool copied = src && sendBuf && len > 0 && len <= JPG_CAP;
@@ -394,7 +399,7 @@ String buildState() {
   j += ",\"vio\":" + String(deadlineActive(vioUntil, now) ? 1 : 0) + ",\"vioPlate\":\""; appendEscaped(j, vioPlate); j += "\",\"vioMsg\":\""; appendEscaped(j, vioMsg); j += "\",\"vioId\":" + String(vioId);
   j += ",\"nAcc\":" + String(nAcc) + ",\"nAmb\":" + String(nAmb) + ",\"nStl\":" + String(nStl) + ",\"nVio\":" + String(nVio);
   j += ",\"mute\":" + String(mute ? 1 : 0);
-  j += ",\"fps\":" + String(fps, 1) + ",\"ip\":\""; appendEscaped(j, ipStr()); j += "\"";
+  j += ",\"fps\":" + String((lastFrameAt && now - lastFrameAt > 2000) ? 0.0f : fps, 1) + ",\"ip\":\""; appendEscaped(j, ipStr()); j += "\"";
   j += ",\"ctrl\":{\"on\":" + String(ctlOn ? 1 : 0) + ",\"l\":\""; appendEscaped(j, ctlLight); j += "\",\"t\":" + String(ctlLeft) + "}";
   j += ",\"set\":{\"g\":" + String(setGreenMs) + ",\"r\":" + String(setRedMs) + ",\"acap\":" + String(setAmbCapMs) + "}";
   j += ",\"dem\":{\"veh\":" + String(demVeh) + ",\"mov\":" + String(demMov) + ",\"stop\":" + String(demStop) + ",\"wait\":" + String(demWait) + ",\"fresh\":" + String(demandFresh(now) ? 1 : 0) + "}";
@@ -450,14 +455,10 @@ void hAmb() {
 }
 void hAmbClear() {
   if (!authed()) return;
-  ambBlocked = false; ambUntil = 0; lastAmbHitAt = 0;
+  ambBlocked = false; ambUntil = 0; ambBlockedAt = 0; lastAmbHitAt = 0; ambStartAt = 0;
   server.send(200, "text/plain", "ok");
 }
-void hAmbClear() {
-  if (!authed()) return;
-  ambBlocked = false; ambUntil = 0;
-  server.send(200, "text/plain", "ok");
-}
+
 
 
 void hPlate() {
@@ -470,7 +471,7 @@ void hPlate() {
 
   int k = -1, old = 0;
   for (int i = 0; i < 8; i++) {
-    if (sg[i].p[0] && String(sg[i].p) == n && now - sg[i].last < 15000) { k = i; break; }
+    if (sg[i].p[0] && strcmp(sg[i].p, n.c_str()) == 0 && now - sg[i].last < PLATE_COOLDOWN_MS + 15000) { k = i; break; }
     if (!sg[i].p[0] || sg[i].last < sg[old].last) old = i;
   }
   if (k < 0) { k = old; memset(&sg[k], 0, sizeof(Sight)); strlcpy(sg[k].p, n.c_str(), sizeof(sg[k].p)); }
@@ -485,7 +486,7 @@ void hPlate() {
   if (confirmed && stolen) {
     bool stlActiveSame = deadlineActive(stlUntil, now) && String(stlPlate) == p;
     if (stlActiveSame) { stlUntil = now + FLAG_MS; raisedStl = true; }
-    else if (!deadlineActive(sg[k].flagStl, now) || now - sg[k].flagStl > PLATE_COOLDOWN_MS) {
+    else if (!sg[k].flagStl || now - sg[k].flagStl > PLATE_COOLDOWN_MS) {
       strlcpy(stlPlate, p.c_str(), sizeof(stlPlate)); stlUntil = now + FLAG_MS; stlId++; nStl++; saveCounters();
       logEvent("STOLEN VEHICLE spotted: " + p); raisedStl = true;
     }
@@ -506,11 +507,20 @@ void hPlate() {
     }
   }
   uint8_t fl = 0;
-  if (raisedStl || (stolen && deadlineActive(stlUntil, now) && String(stlPlate) == p)) fl |= 1;
+  if (stolen) fl |= 1;
   if (!listHas(regCsv, p)) fl |= 2;
   if (!listHas(pucCsv, p)) fl |= 4;
-  if (!isNewSeen) seenFlags[(seenN - 1) % 6] = (raisedStl || raisedVio) ? fl : seenFlags[(seenN - 1) % 6];
-  server.send(200, "text/plain", (confirmed && raisedStl) ? "STOLEN" : ((confirmed && (raisedVio || (fl & 6))) ? "FLAG" : "ok"));
+  if (confirmed) {
+    for (int i = seenN - 1; i >= 0 && i > seenN - 7; i--) {
+      if (seen[i % 6] == n) { seenFlags[i % 6] = fl; break; }
+    }
+  }
+  bool stlShowing = stolen && deadlineActive(stlUntil, now) && String(stlPlate) == p;
+  String resp = "ok";
+  if (confirmed && stlShowing) resp = "STOLEN";
+  else if (confirmed && (raisedVio || deadlineActive(vioUntil, now)) && (fl & 6)) resp = "FLAG";
+  else if (confirmed && (fl & 6)) resp = "FLAG";
+  server.send(200, "text/plain", resp);
 }
 
 
@@ -537,7 +547,7 @@ void hListDel() {
   while (s0 <= (int)L->length()) {
     int e = L->indexOf(',', s0); if (e < 0) e = L->length();
     String p = L->substring(s0, e);
-    bool drop = p.length() && (p == n || p == last4 || (n.length() == 4 && p.length() > 4 && p.endsWith(n)));
+    bool drop = p.length() && (p == n || p == last4);
     if (p.length() && !drop) { if (out.length()) out += ","; out += p; }
     s0 = e + 1;
   }
@@ -560,19 +570,27 @@ void hLoc() {
 void hResolve() {
   if (!authed()) return;
   String t = server.arg("type");
-  if (t == "acc" || t == "") {
-    if (accident) logEvent("Accident marked resolved");
-    accident = false; accCool = millis() + ACC_COOLDOWN_MS;
+  if (t == "acc") {
+    if (accident) { logEvent("Accident marked resolved"); accCool = millis() + ACC_COOLDOWN_MS; }
+    accident = false;
   }
-  if (t == "stl" || t == "") stlUntil = 0;
-  if (t == "vio" || t == "") vioUntil = 0;
+  else if (t == "stl") stlUntil = 0;
+  else if (t == "vio") vioUntil = 0;
+  else { server.send(400, "text/plain", "bad type"); return; }
   server.send(200, "text/plain", "ok");
 }
 void hSim() {
   if (!authed()) return;
   String t = server.arg("type");
-  if (t == "accident") { accCool = 0; raiseAccident("Simulated accident (test)"); }
-  else if (t == "ambulance" && !(ambBlocked && deadlineActive(ambBlockedAt, millis()))) { ambStartAt = millis(); lastAmbHitAt = millis(); ambUntil = millis() + 15000; }
+  if (t == "accident") { if (!accident) { accCool = 0; } raiseAccident("Simulated accident (test)"); }
+  else if (t == "ambulance") {
+    uint32_t now = millis();
+    if (ambBlocked && deadlineActive(ambBlockedAt, now)) { server.send(409, "text/plain", "corridor capped"); return; }
+    if (!lastAmbHitAt || now - lastAmbHitAt > 15000) { ambStartAt = now; nAmb++; saveCounters(); }
+    lastAmbHitAt = now;
+    ambUntil = now + 15000;
+  }
+  else { server.send(400, "text/plain", "bad type"); return; }
   server.send(200, "text/plain", "ok");
 }
 void hMute()  { if (!authed()) return; mute = server.arg("v") == "1"; prefs.putBool("mute", mute); server.send(200, "text/plain", "ok"); }
@@ -587,9 +605,11 @@ void hDemand() {
 }
 void hSettings() {
   if (!authed()) return;
-  if (server.hasArg("g"))  { long v = server.arg("g").toInt();  if (v < 3000 || v > 120000) { server.send(400, "text/plain", "green out of range"); return; } setGreenMs = (uint32_t)v; }
-  if (server.hasArg("r"))  { long v = server.arg("r").toInt();  if (v < 3000 || v > 120000) { server.send(400, "text/plain", "red out of range"); return; } setRedMs = (uint32_t)v; }
-  if (server.hasArg("acap")) { long v = server.arg("acap").toInt(); if (v < 10000 || v > 120000) { server.send(400, "text/plain", "cap out of range"); return; } setAmbCapMs = (uint32_t)v; }
+  uint32_t g = setGreenMs, r = setRedMs, a = setAmbCapMs;
+  if (server.hasArg("g"))  { long v = server.arg("g").toInt();  if (v < 3000 || v > 120000) { server.send(400, "text/plain", "green out of range"); return; } g = (uint32_t)v; }
+  if (server.hasArg("r"))  { long v = server.arg("r").toInt();  if (v < 3000 || v > 120000) { server.send(400, "text/plain", "red out of range"); return; } r = (uint32_t)v; }
+  if (server.hasArg("acap")) { long v = server.arg("acap").toInt(); if (v < 10000 || v > 120000) { server.send(400, "text/plain", "cap out of range"); return; } a = (uint32_t)v; }
+  setGreenMs = g; setRedMs = r; setAmbCapMs = a;
   prefs.putUInt("gms", setGreenMs); prefs.putUInt("rms", setRedMs); prefs.putUInt("acap", setAmbCapMs);
   logEvent("Settings saved: green " + String(setGreenMs/1000) + "s red " + String(setRedMs/1000) + "s");
   server.send(200, "text/plain", "ok");
@@ -602,13 +622,16 @@ void setup() {
   mux = xSemaphoreCreateMutex();
   if (!mux) Serial.println("FATAL: mutex creation failed — camera routes disabled");
   {
-    auto badSecret = [](const char* v, const char* ph1, const char* ph2) {
-      return !v || !v[0] || (ph1 && strcmp(v, ph1) == 0) || (ph2 && strcmp(v, ph2) == 0);
+    auto badSecret = [](const char* v) {
+      if (!v || !v[0]) return true;
+      char low[24]; size_t li = 0;
+      for (; v[li] && li < sizeof(low) - 1; li++) low[li] = (char)tolower((unsigned char)v[li]);
+      low[li] = 0;
+      return strncmp(low, "change_me", 9) == 0 || strncmp(low, "change-me", 9) == 0;
     };
-    if (badSecret(CW_ADMIN_PIN, "CHANGE_ME_LONG_PIN", nullptr)) { secretsOk = false; Serial.println("ERROR: CW_ADMIN_PIN empty/placeholder — auth REFUSES all requests until fixed in config.h"); }
-    if (badSecret(CW_CTL_TOKEN, "CHANGE_ME_SHARED_TOKEN", "change-me-controller-token")) { secretsOk = false; Serial.println("ERROR: CW_CTL_TOKEN empty/placeholder — auth REFUSES all requests until fixed in config.h"); }
-    if (strlen(CW_ADMIN_PIN) < 6) Serial.println("WARNING: admin PIN shorter than 6 chars — brute-forceable, lengthen it in config.h");
-    if (strlen(CW_CTL_TOKEN) < 16) Serial.println("WARNING: controller token shorter than 16 chars — lengthen it in config.h");
+    if (badSecret(CW_ADMIN_PIN) || strlen(CW_ADMIN_PIN) < 6) { secretsOk = false; Serial.println("ERROR: CW_ADMIN_PIN must be >=6 chars and not a placeholder — auth REFUSED until fixed in config.h"); }
+    if (badSecret(CW_CTL_TOKEN) || strlen(CW_CTL_TOKEN) < 16) { secretsOk = false; Serial.println("ERROR: CW_CTL_TOKEN must be >=16 chars and not a placeholder — auth REFUSED until fixed in config.h"); }
+    if (badSecret(CW_AP_PASS) || strlen(CW_AP_PASS) < 8 || strlen(CW_AP_PASS) > 63) { secretsOk = false; Serial.println("ERROR: CW_AP_PASS must be 8-63 chars and not a placeholder — fix in config.h"); }
   }
 
   lastJpg = (uint8_t*)bigAlloc(JPG_CAP); accJpg = (uint8_t*)bigAlloc(JPG_CAP); sendBuf = (uint8_t*)bigAlloc(JPG_CAP);
@@ -621,6 +644,19 @@ void setup() {
   strlcpy(locName, prefs.getString("ln", "").c_str(), sizeof(locName));
   regCsv = prefs.getString("reg", "");
   pucCsv = prefs.getString("puc", "");
+  {
+    auto cleanCsv = [](String& csv) {
+      String out; int a = 0;
+      while (a <= (int)csv.length()) {
+        int b = csv.indexOf(',', a); if (b < 0) b = csv.length();
+        String tok = csv.substring(a, b);
+        if (tok.length() >= 4 && tok.length() <= 23) { if (out.length()) out += ","; out += tok; }
+        a = b + 1;
+      }
+      csv = out;
+    };
+    cleanCsv(stolenCsv); cleanCsv(regCsv); cleanCsv(pucCsv);
+  }
   setGreenMs  = clampMs(prefs.getUInt("gms", 15000), 3000, 120000);
   setRedMs    = clampMs(prefs.getUInt("rms", 15000), 3000, 120000);
   setAmbCapMs = clampMs(prefs.getUInt("acap", 45000), 10000, 120000);
@@ -635,7 +671,8 @@ void setup() {
   WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
   if (!WiFi.softAP(AP_SSID, AP_PASS)) Serial.println("ERROR: softAP failed — check CW_AP_PASS length (8-63 chars)");
-  WiFi.begin(STA_SSID, STA_PASS);
+  if (STA_SSID[0]) WiFi.begin(STA_SSID, STA_PASS);
+  else Serial.println("AP-only mode (no STA SSID configured)");
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) { delay(250); Serial.print("."); }
   Serial.println();
@@ -669,7 +706,8 @@ void setup() {
   server.begin();
 
   logEvent("System online");
-  if (camOk && lastJpg && mux) {
+  if (!lastJpg || !accJpg || !sendBuf) { Serial.println("Camera buffers incomplete — camera routes offline"); camOk = false; }
+  if (camOk && lastJpg && accJpg && sendBuf && mux) {
     if (xTaskCreatePinnedToCore(camTask, "cam", 8192, NULL, 1, NULL, 0) != pdPASS) {
       Serial.println("ERROR: camera task creation failed — camera offline"); camOk = false;
     }
@@ -691,13 +729,16 @@ void loop() {
   if (!a && ambPrev) logEvent("Ambulance passed: back to normal");
   ambPrev = a;
   static uint32_t lastWifiTry = 0;
+  static uint32_t lastSvcTry = 0;
   if (STA_SSID[0] && WiFi.status() != WL_CONNECTED) {
     staWasDown = true;
-    if (now - lastWifiTry > 30000) { lastWifiTry = now; WiFi.reconnect(); }
-  } else if (STA_SSID[0] && staWasDown && !servicesStarted) {
-    staWasDown = false; servicesStarted = true;
-    configTime(CW_NTP_TZ_SEC, 0, "pool.ntp.org", "time.google.com");
-    if (MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); Serial.println("Late STA: NTP + mDNS started"); }
+    if (!lastWifiTry || now - lastWifiTry > 30000) { lastWifiTry = now; WiFi.reconnect(); }
+  }
+  if (STA_SSID[0] && WiFi.status() == WL_CONNECTED && (!ntpStarted || !mdnsStarted) && now - lastSvcTry > 10000) {
+    lastSvcTry = now;
+    if (!ntpStarted) { configTime(CW_NTP_TZ_SEC, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; }
+    if (!mdnsStarted && MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; servicesStarted = true; Serial.println("STA services up: NTP + mDNS"); }
+    staWasDown = false;
   }
   delay(2);
 }

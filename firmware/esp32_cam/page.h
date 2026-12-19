@@ -102,7 +102,7 @@ dt{color:var(--mut)}dd{margin:0;font-weight:700;text-align:right}
       <div id="locName" style="font-size:18px;font-weight:700">Not set yet</div>
       <iframe id="locMap" title="Map of the traffic light" style="width:100%;height:240px;border:0;border-radius:4px;margin-top:8px;display:none" loading="lazy"></iframe>
       <p class="hint"><a id="locLink" href="#" target="_blank" rel="noopener" style="color:var(--cyan);display:none">Open in Google Maps</a></p>
-      <div class="row"><input type="text" id="inLocN" placeholder="Name, e.g. MG Road junction" style="flex:1 1 150px"><input type="text" id="inLocC" placeholder="Latitude, longitude  e.g. 26.9124, 75.7873" style="flex:1 1 200px"><button id="bLoc">Save location</button><button id="bLocClear" class="ghost">Clear</button></div>
+      <div class="row"><input type="text" id="inLocN" inputmode="text" placeholder="Name, e.g. MG Road junction" style="flex:1 1 150px"><input type="text" id="inLocC" inputmode="text" placeholder="Latitude, longitude  e.g. 26.9124, 75.7873" style="flex:1 1 200px"><button id="bLoc">Save location</button><button id="bLocClear" class="ghost">Clear</button></div>
       <p class="hint">Tip: in Google Maps, right-click the spot and click the numbers to copy them. The map needs internet.</p>
     </div>
     <div class="panel"><h2>Event log</h2><div class="row" style="margin:0 0 8px"><button id="bCsv" class="ghost">Export log (CSV)</button></div><div id="log"></div></div>
@@ -148,7 +148,7 @@ dt{color:var(--mut)}dd{margin:0;font-weight:700;text-align:right}
       <div class="row"><button id="bZone" class="ghost">Set plate zone</button><button id="bZoneX" class="ghost">Clear zone</button></div>
       <label class="hint" style="display:block;margin-top:8px">Join broken digits: <b id="jnVal">4</b><input type="range" id="join" min="0" max="8" step="1" value="4" style="width:100%"></label>
       <p class="hint" id="zoneHint">Tip: drag a box on the live picture where plates pass. The reader then enlarges and sharpens only that part, which helps a lot with a blurry camera.</p>
-      <div class="row"><input type="text" id="inT" placeholder="Test plate, e.g. RJ14AB1234" style="flex:1"><button id="bSim" class="ghost">Simulate sighting</button></div>
+      <div class="row"><input type="text" id="inT" inputmode="text" placeholder="Test plate, e.g. RJ14AB1234" style="flex:1"><button id="bSim" class="ghost">Simulate sighting</button></div>
     </div>
   </div>
 </main>
@@ -170,7 +170,6 @@ const MOVE_PX=30; // px/sec
 const FLIP_RATIO=0.5;       
 const FLIP_NEED=8;           
 const AMB_TH=0.25;           
-const MATCH_PX=120;          
 const PRE_WIN=4, PRE_ACC=3, PRE_AMB=2;   
 
 
@@ -178,56 +177,82 @@ const TH_ACC=0.85, TH_AMB=0.85;
 const TM_WIN=6, TM_ACC=4, TM_AMB=3;
 
 const $=id=>document.getElementById(id);
-let pin=sessionStorage.getItem('pin')||'',S=null,lastAcc=-1,lastSeenKey='',lastLogKey='',lastStl=-1,lastVio=-1,lastLists='',lastLoc='',lastClipAcc=-1,lastBmp=null,snd=true,ac=null;
+let pin=(function(){try{return sessionStorage.getItem('pin')}catch(e){return ''}})()||'',pinGen=0,inGDirty=false,inRDirty=false,S=null,lastAcc=-1,lastSeenKey='',lastLogKey='',lastStl=-1,lastVio=-1,lastLists='',lastLoc='',lastClipAcc=-1,lastBmp=null,snd=true,ac=null;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let toastTo=null;
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastTo);toastTo=setTimeout(()=>t.classList.remove('show'),2200)}
 function beep(f,d){if(!snd)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=f;g.gain.value=.07;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
 let sirenTimers=[];function siren(){if(!snd)return;sirenTimers.forEach(clearTimeout);sirenTimers=[];for(let i=0;i<8;i++)sirenTimers.push(setTimeout(()=>beep(i%2?660:900,.22),i*280))}
-document.addEventListener('click',()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)()}catch(e){}},{once:true});
+document.addEventListener('click',()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch(e){}});
 
 async function fetchTimeout(url,opts,ms){
   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms||5000);
   try{const r=await fetch(url,{...(opts||{}),signal:ctl.signal});const text=await r.text();return {status:r.status,ok:r.ok,text};}
   finally{clearTimeout(to)}
 }
-async function admin(path,canPrompt){
-  if(!pin){if(!canPrompt)throw new Error('nopin');pin=prompt('Admin PIN')||'';if(!pin)throw new Error('nopin');}
-  const r=await fetchTimeout(path,{cache:'no-store',headers:{'X-Pin':pin}},6000);
-  if(r.status===401||r.status===403){pin='';sessionStorage.removeItem('pin');toast('Wrong PIN');throw new Error('pin')}
-  if(r.status===429){pin='';sessionStorage.removeItem('pin');toast('Too many tries, wait a minute');throw new Error('pin')}
+function setPin(v,genUsed){
+  if(genUsed!==undefined&&genUsed!==pinGen)return false;
+  pin=v;pinGen++;
+  try{if(v)sessionStorage.setItem('pin',v);else sessionStorage.removeItem('pin')}catch(e){}
+  return true;
+}
+async function adminDirect(path,canPrompt){
+  if(!pin){if(!canPrompt)throw new Error('nopin');const entered=(prompt('Admin PIN')||'').trim();if(!entered)throw new Error('nopin');setPin(entered);}
+  const usedPin=pin,usedGen=pinGen;
+  const r=await fetchTimeout(path,{cache:'no-store',headers:{'X-Pin':usedPin}},6000);
+  if(r.status===401||r.status===403){if(pin===usedPin)setPin('',usedGen);toast('Wrong PIN');throw new Error('pin')}
+  if(r.status===429){if(pin===usedPin)setPin('',usedGen);toast('Too many tries, wait a minute');throw new Error('pin')}
   if(!r.ok)throw new Error(r.text||'request failed');
-  sessionStorage.setItem('pin',pin);
   return r.text;
 }
+let adminChain=Promise.resolve();
+function admin(path,canPrompt){
+  const run=()=>adminDirect(path,canPrompt);
+  const p=adminChain.then(run,run);
+  adminChain=p.then(()=>{},()=>{});
+  return p;
+}
 const authHdr=()=>pin?{'X-Pin':pin}:{};
-let evidenceSeq=0;
-async function fetchEvidence(){
+let evidenceSeq=0,evidenceCtl=null,evidBusy=false,evidForId=-1;
+async function fetchEvidence(forId){
+  if(evidBusy)return false;
+  evidBusy=true;
   const seq=++evidenceSeq;
-  try{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);
+  if(evidenceCtl)evidenceCtl.abort();
+  const ctl=new AbortController();evidenceCtl=ctl;
+  const to=setTimeout(()=>ctl.abort(),6000);
+  try{
+    if(forId!==undefined&&forId!==evidForId){const old0=$('evi').src;if(old0&&old0.startsWith('blob:'))URL.revokeObjectURL(old0);$('evi').removeAttribute('src');}
     const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-    if(!r.ok){clearTimeout(to);return}
-    const blob=await r.blob();clearTimeout(to);
-    if(seq!==evidenceSeq)return;
-    const u=URL.createObjectURL(blob);const old=$('evi').src;if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);$('evi').src=u;
-  }catch(e){}
+    if(!r.ok)return false;
+    const blob=await r.blob();
+    if(seq!==evidenceSeq)return false;
+    const old=$('evi').src;if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
+    $('evi').src=URL.createObjectURL(blob);if(forId!==undefined)evidForId=forId;return true;
+  }catch(e){return false}
+  finally{clearTimeout(to);evidBusy=false;if(evidenceCtl===ctl)evidenceCtl=null}
 }
 const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast('Failed — check camera connection')});
 
 let stateOk=false,pollBusy=false;
 async function poll(){
   if(pollBusy)return;pollBusy=true;
+  const usedPin=pin,usedGen=pinGen;
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),4000);
   try{
-    const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),4000);
-    let r;try{r=await fetch('/api/state',{cache:'no-store',headers:authHdr(),signal:ctl.signal});}finally{clearTimeout(to)}
-    if(r.status===401||r.status===403){pin='';sessionStorage.removeItem('pin');stateOk=false;$('conn').textContent='PIN needed (click any action button)';$('conn').className='pill bad';return;}
+    const r=await fetch('/api/state',{cache:'no-store',headers:usedPin?{'X-Pin':usedPin}:{},signal:ctl.signal});
+    if(r.status===401||r.status===403||r.status===429){
+      if(pin===usedPin)setPin('',usedGen);
+      stateOk=false;$('conn').textContent=r.status===429?'Too many tries — wait a minute':'PIN needed (click any action button)';$('conn').className='pill bad';return;
+    }
     if(!r.ok)throw new Error('http '+r.status);
-    S=await r.json();stateOk=true;render(S);
+    const text=await r.text();
+    S=JSON.parse(text);stateOk=true;render(S);
     if(S.stale){$('conn').textContent='Camera frame stale';$('conn').className='pill bad'}
     else if(S.cam===0){$('conn').textContent='Camera offline (signal API only)';$('conn').className='pill bad'}
     else{$('conn').textContent='Camera online';$('conn').className='pill ok'}
   }catch(e){stateOk=false;$('conn').textContent='Camera offline';$('conn').className='pill bad'}
-  finally{pollBusy=false}
+  finally{clearTimeout(to);pollBusy=false}
 }
 
 function render(s){
@@ -235,8 +260,9 @@ function render(s){
   $('banAcc').classList.toggle('show',acc);
   if(acc){
     $('accTxt').textContent='Accident detected: '+s.accWhy+' ('+s.accAgo+' s ago)';
-    if(s.accId!==lastAcc){lastAcc=s.accId;fetchEvidence();siren();if(navigator.vibrate)navigator.vibrate([300,150,300,150,600])}
+    if(s.accId!==lastAcc){lastAcc=s.accId;fetchEvidence(s.accId);siren();if(navigator.vibrate)navigator.vibrate([300,150,300,150,600])}
   }
+  if(acc&&evidForId!==s.accId)fetchEvidence(s.accId);
   document.title=acc?'ACCIDENT - CrossWatch':'CrossWatch';
 
   const stl=!!s.stl;
@@ -252,7 +278,7 @@ function render(s){
   $('sigTxt').textContent=c.on?nm[L]||L:'Controller offline';
   $('sigSub').textContent=c.on?(L==='A'?'Road blocked, buzzer sounding':(s.amb?'Ambulance priority':'Auto cycle, '+c.t+' s left')):'Check the ESP8266 power and WiFi';
   if(s.dem&&s.dem.fresh)$('sigSub').textContent+=' · '+s.dem.veh+' vehicles, '+s.dem.stop+' waiting';
-  if(s.set){const gIn=$('inSetG'),rIn=$('inSetR');if(document.activeElement!==gIn)gIn.value=Math.round(s.set.g/1000);if(document.activeElement!==rIn)rIn.value=Math.round(s.set.r/1000);}
+  if(s.set){const gIn=$('inSetG'),rIn=$('inSetR');if(document.activeElement!==gIn&&!inGDirty)gIn.value=Math.round(s.set.g/1000);if(document.activeElement!==rIn&&!inRDirty)rIn.value=Math.round(s.set.r/1000);}
   $('ctl').textContent='signal controller: '+(c.on?'online':'offline');$('ctl').className='pill '+(c.on?'ok':'bad');
 
   $('sAcc').textContent=s.nAcc;$('sAmb').textContent=s.nAmb;$('sStl').textContent=s.nStl;
@@ -291,22 +317,24 @@ function draw(){
     cx.fillStyle='#f5b82e';cx.fillText('plate zone',z[0]*cv.width+4,Math.max(14,z[1]*cv.height-5))}
 }
 const fpos=e=>{const r=cv.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
-cv.addEventListener('pointerdown',e=>{if(!zoneMode)return;const p=fpos(e);drag=[p[0],p[1],0,0];drag.o=p;cv.setPointerCapture(e.pointerId);e.preventDefault()});
-cv.addEventListener('pointermove',e=>{if(!drag)return;const p=fpos(e),o=drag.o;drag=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];drag.o=o;draw()});
+cv.addEventListener('pointerdown',e=>{if(!zoneMode)return;const p=fpos(e);drag=[p[0],p[1],0,0];drag.o=p;drag.id=e.pointerId;try{cv.setPointerCapture(e.pointerId)}catch(x){}e.preventDefault()});
+cv.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const p=fpos(e),o=drag.o;drag=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];drag.o=o;draw()});
 cv.addEventListener('pointerup',e=>{
-  if(!drag)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';
+  if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';
   if(d[2]<.03||d[3]<.03){toast('Zone too small, drag a bigger box');draw();return}
   zone=[d[0],d[1],d[2],d[3]];try{localStorage.setItem('zone',JSON.stringify(zone))}catch(x){}
   toast('Plate zone saved');draw();
 });
-cv.addEventListener('pointercancel',()=>{if(!drag)return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';draw()});
+const cancelDrag=e=>{if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';draw()};
+cv.addEventListener('pointercancel',cancelDrag);
+cv.addEventListener('lostpointercapture',cancelDrag);
 let camFrameId=0;
 async function frame(){
   if(!document.hidden&&stateOk){
     const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),2500);
     try{
       const r=await fetch('/capture?'+Date.now(),{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;const inRing=ring.some(f=>f.b===old);const inClip=clipFrames&&clipFrames.some(f=>f.b===old);if(old&&old!==lastBmp&&!inRing&&!inClip)old.close();draw();recordClip();}
+      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};const inRing=ring.some(f=>f.b===old);const inClip=clipFrames&&clipFrames.some(f=>f.b===old);if(old&&old!==lastBmp&&!inRing&&!inClip)old.close();draw();recordClip();}
     }catch(e){}finally{clearTimeout(to)}
   }
   setTimeout(frame,90);
@@ -319,9 +347,10 @@ $('bTM').onclick=()=>act('/api/sim?type=ambulance','Test ambulance sent (15 s)')
 $('bRes').onclick=()=>act('/api/resolve?type=acc','Resolved');
 $('bAck').onclick=()=>act('/api/resolve?type=stl','Dismissed');
 $('bMute').onclick=()=>act('/api/mute?v='+(S&&S.mute?0:1));
-$('bSet').onclick=()=>{if(!S||!S.set){toast('Wait for camera data first');return}const g=parseInt($('inSetG').value),r=parseInt($('inSetR').value);if(!(g>=3&&g<=120&&r>=3&&r<=120)){toast('Enter 3-120 seconds');return}act('/api/settings?g='+(g*1000)+'&r='+(r*1000)+'&acap='+((S&&S.set)?S.set.acap:45000),'Timings saved');};
-$('bLocClear').onclick=()=>act('/api/loc?clear=1','Location cleared');
-$('bDl').onclick=async()=>{try{const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr()});if(!r.ok){toast('No evidence photo');return}const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='crosswatch-evidence.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('Download failed')}};
+$('inSetG').addEventListener('input',()=>inGDirty=true);$('inSetR').addEventListener('input',()=>inRDirty=true);
+$('bSet').onclick=()=>{if(!S||!S.set){toast('Wait for camera data first');return}const g=parseInt($('inSetG').value),r=parseInt($('inSetR').value);if(!(g>=3&&g<=120&&r>=3&&r<=120)){toast('Enter 3-120 seconds');return}act('/api/settings?g='+(g*1000)+'&r='+(r*1000)+'&acap='+S.set.acap,'Timings saved').then(t=>{if(t==='ok'){inGDirty=false;inRDirty=false}})};
+$('bLocClear').onclick=()=>act('/api/loc?clear=1','Location cleared').then(t=>{if(t==='ok'){$('inLocN').value='';$('inLocC').value=''}});
+$('bDl').onclick=async()=>{try{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});clearTimeout(to);if(!r.ok){toast('No evidence photo');return}const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='crosswatch-evidence.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('Download failed')}};
 $('bCsv').onclick=()=>{const rows=(S&&S.ev)?S.ev.slice().reverse().map(e=>'"'+String(e[0]).replace(/"/g,'""')+'","'+String(e[1]).replace(/"/g,'""')+'"').join('\n'):'';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['time,event\n'+rows],{type:'text/csv'}));a.download='crosswatch-log.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
 $('bAckV').onclick=()=>act('/api/resolve?type=vio','Dismissed');
 $('bZone').onclick=()=>{zoneMode=!zoneMode;cv.style.cursor=zoneMode?'crosshair':'';cv.style.touchAction=zoneMode?'none':'';$('bZone').textContent=zoneMode?'Drag on the picture...':'Set plate zone'};
@@ -340,12 +369,12 @@ function renderLists(s){
 async function addPlate(t){
   const v=normP($('in_'+t).value);
   if(v.length<4){toast('Enter a full plate');return}
-  const res=await act('/api/list/add?t='+t+'&n='+v,'Added '+v);if(res==='ok')$('in_'+t).value='';
+  const res=await act('/api/list/add?t='+t+'&n='+encodeURIComponent(v),'Added '+v);if(res==='ok')$('in_'+t).value='';
 }
 $('lists').addEventListener('click',e=>{
   const a=e.target.getAttribute&&e.target.getAttribute('data-add');if(a){addPlate(a);return}
   const t=e.target.getAttribute&&e.target.getAttribute('data-t'),n=e.target.getAttribute&&e.target.getAttribute('data-n');
-  if(t&&n)act('/api/list/del?t='+t+'&n='+n,'Removed '+n);
+  if(t&&n)act('/api/list/del?t='+t+'&n='+encodeURIComponent(n),'Removed '+n);
 });
 $('lists').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id&&e.target.id.startsWith('in_'))addPlate(e.target.id.slice(3))});
 $('bSim').onclick=async()=>{
@@ -356,7 +385,7 @@ $('bSim').onclick=async()=>{
 
 
 const CLIP_N=36, CLIP_POST=10;
-let ring=[],postRoll=0,clipFrames=null,clipTimer=null,clipRun=0;
+let ring=[],postRoll=0,clipFrames=null,clipRun=0;
 async function recordClip(){
   ring.push({b:lastBmp,t:Date.now()});
   while(ring.length>CLIP_N+CLIP_POST){const ev=ring.shift();if(ev.b!==lastBmp&&!(clipFrames&&clipFrames.some(f=>f.b===ev.b)))try{ev.b.close()}catch(e){}}
@@ -373,6 +402,7 @@ function playClip(){
   let k=0;
   (function next(){
     if(id!==clipRun)return;
+    if(document.hidden){setTimeout(next,500);return}
     try{g.drawImage(f[k].b,0,0);}catch(e){}
     const dt=k+1<f.length?Math.min(400,Math.max(60,f[k+1].t-f[k].t)):900;
     k=(k+1)%f.length;setTimeout(next,dt);
@@ -398,38 +428,36 @@ $('bLoc').onclick=()=>{
   act('/api/loc?name='+encodeURIComponent(n)+'&lat='+lat+'&lon='+lon,'Location saved');
 };
 
-const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');const to=setTimeout(()=>no(new Error('timeout')),15000);s.src=src;s.onload=()=>{clearTimeout(to);ok()};s.onerror=()=>{clearTimeout(to);no(new Error('load'))};document.head.appendChild(s)});
+const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');const to=setTimeout(()=>{s.remove();no(new Error('timeout'))},15000);s.src=src;s.onload=()=>{clearTimeout(to);ok()};s.onerror=()=>{clearTimeout(to);no(new Error('load'))};document.head.appendChild(s)});
 
 
 const gc=document.createElement('canvas');gc.width=gc.height=224;
 const gg=gc.getContext('2d',{willReadFrequently:true});
-function grayFrame(){
-  if(!lastBmp)return null;
-  gg.drawImage(lastBmp,0,0,224,224);
+function grayFrame(src){
+  const bmp=src||lastBmp;if(!bmp)return null;
+  gg.drawImage(bmp,0,0,224,224);
   const im=gg.getImageData(0,0,224,224),d=im.data;
   for(let i=0;i<d.length;i+=4){const v=d[i]*.299+d[i+1]*.587+d[i+2]*.114;d[i]=d[i+1]=d[i+2]=v}
   gg.putImageData(im,0,0);return gc;
 }
 const gf=document.createElement('canvas');
 const gfx=gf.getContext('2d',{willReadFrequently:true});
-function grayFull(){
-  if(!lastBmp)return null;
-  if(gf.width!==lastBmp.width)gf.width=lastBmp.width;if(gf.height!==lastBmp.height)gf.height=lastBmp.height;gfx.drawImage(lastBmp,0,0);
+function grayFull(src){
+  const bmp=src||lastBmp;if(!bmp)return null;
+  if(gf.width!==bmp.width)gf.width=bmp.width;if(gf.height!==bmp.height)gf.height=bmp.height;gfx.drawImage(bmp,0,0);
   const im=gfx.getImageData(0,0,gf.width,gf.height),d=im.data;
   for(let i=0;i<d.length;i+=4){const v=d[i]*.299+d[i+1]*.587+d[i+2]*.114;d[i]=d[i+1]=d[i+2]=v}
   gfx.putImageData(im,0,0);return gf;
 }
 let detectCv=null;
-function grayDetect(){
-  if(!lastBmp)return null;
+function grayDetect(g){
+  if(!g)return null;
   if(!detectCv)detectCv=document.createElement('canvas');
-  const W=Math.min(512,lastBmp.width),H=Math.max(1,Math.round(lastBmp.height*W/lastBmp.width));
+  const W=Math.min(512,g.width),H=Math.max(1,Math.round(g.height*W/g.width));
   if(detectCv.width!==W)detectCv.width=W;
   if(detectCv.height!==H)detectCv.height=H;
-  const x=detectCv.getContext('2d',{willReadFrequently:true});x.drawImage(lastBmp,0,0,W,H);
-  const im=x.getImageData(0,0,W,H),d=im.data;
-  for(let i=0;i<d.length;i+=4){const v=d[i]*.299+d[i+1]*.587+d[i+2]*.114;d[i]=d[i+1]=d[i+2]=v}
-  x.putImageData(im,0,0);return detectCv;
+  const x=detectCv.getContext('2d',{willReadFrequently:true});x.drawImage(g,0,0,W,H);
+  return detectCv;
 }
 function savePhoto(){
   const c=grayFrame();if(!c){toast('No camera picture yet');return}
@@ -440,7 +468,7 @@ $('bSave').onclick=savePhoto;
 $('bBurst').onclick=()=>{for(let i=0;i<10;i++)setTimeout(savePhoto,i*400);toast('Saving 10 photos, 0.4 s apart')};
 
 
-let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],hAmb=[],accArmed=true,lastAmbSent=0,lastAmbClearSent=0,ambCursor=0,ambMissStreak=0,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
+let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],hAmb=[],accArmed=true,lastAmbSent=0,lastAmbClearSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
 function aiMsg(t,state){$('aiSt').textContent=t;$('aiPill').textContent='AI: '+(state||'loading');$('aiPill').className='pill '+(state==='running'?'ok':(state==='error'?'bad':''))}
 function makeBars(names){$('aiBars').innerHTML=names.map((l,i)=>'<span class="n">'+esc(l)+'</span><span class="b"><i id="bar'+i+'"></i></span><span class="v" id="val'+i+'">0%</span>').join('')}
 function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.width=(f*100).toFixed(0)+'%';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
@@ -450,19 +478,19 @@ function decide(accHit,accNow,accWhy,ambHit){
   push(hAcc,accHit);push(hAmb,ambHit);
   const nA=hAcc.filter(Boolean).length,nM=hAmb.filter(Boolean).length,t=Date.now();
   if(nA>=cfg.acc&&accArmed){
-    accArmed=false;
-    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>setTimeout(poll,150)).catch(()=>{});
+    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accArmed=false;setTimeout(poll,150)}).catch(()=>{});
   }
-  if(nA===0&&!accNow)accArmed=true;       
+  if(nA===0&&!accNow)accArmed=true;
+  if(ambHit)ambMissStreak=0;else ambMissStreak++;
   if(nM>=cfg.amb&&t-lastAmbSent>1000){
     lastAmbSent=t;
-    admin('/api/amb',false).then(()=>setTimeout(poll,150)).catch(()=>{});
+    admin('/api/amb',false).then(()=>{ambActiveSent=true;setTimeout(poll,150)}).catch(()=>{lastAmbSent=0});
   }
-  if(ambHit)ambMissStreak=0;else ambMissStreak++;
-  if(!ambHit&&ambMissStreak>=6&&t-lastAmbClearSent>5000){lastAmbClearSent=t;admin('/api/ambclear',false).catch(()=>{});}
+  if(ambActiveSent&&!ambHit&&ambMissStreak>=6&&t-lastAmbClearSent>5000){lastAmbClearSent=t;admin('/api/ambclear',false).then(()=>{ambActiveSent=false}).catch(()=>{});}
 }
 async function startAI(){
-  const url=MODEL_URL||localStorage.getItem('modelUrl')||'';
+  let savedUrl='';try{savedUrl=localStorage.getItem('modelUrl')||''}catch(e){}
+  const url=MODEL_URL||savedUrl||'';
   try{ if(url)await loadTM(url); else await startPre(); }
   catch(e){console.log(e);aiMsg('Could not start the AI (no internet?). The Test buttons still work.','error')}
 }
@@ -470,7 +498,7 @@ $('bLoadU').onclick=()=>{const u=$('inM').value.trim();if(!u){toast('Paste the m
 $('bPre').onclick=()=>{try{localStorage.removeItem('modelUrl')}catch(e){}location.reload()};
 
 
-let det=null,mob=null,tracks=[],nextId=1;
+let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0;const pairPrevDist=new Map();
 async function startPre(){
   aiMsg('Loading pre-trained AI (internet needed the first time)...');
   await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
@@ -516,7 +544,7 @@ function updateTracks(ds){
     else{
       const dt=Math.min(2,Math.max(0.05,(nowT-(best.ts||nowT))/1000));
       const sp=Math.hypot(cx0-best.cx,cy0-best.cy)/dt;
-      best.speed=.6*best.speed+.4*sp;best.moved=Math.max(best.moved*.97,best.speed);
+      best.speed=.6*best.speed+.4*sp;best.moved=Math.max(best.moved*Math.exp(-dt/1.5),best.speed);best.ageSec=(best.ageSec||0)+dt;
       best.still=sp<15?(best.still||0)+dt:0;
       best.vx=.6*(best.vx||0)+.4*((cx0-best.cx)/dt);best.vy=.6*(best.vy||0)+.4*((cy0-best.cy)/dt);
     }
@@ -525,29 +553,34 @@ function updateTracks(ds){
   for(const t of tracks)if(!t.matched)t.miss++;
   tracks=tracks.filter(t=>t.miss<=6);
 }
-let lastDemandSent=0;
+let lastDemandSent=0,demandBusy=false;
 function sendDemand(){
-  const now=Date.now();if(now-lastDemandSent<2000||!pin)return;lastDemandSent=now;
+  const now=Date.now();if(now-lastDemandSent<2000||!pin||demandBusy)return;lastDemandSent=now;demandBusy=true;
   const cur=tracks.filter(t=>t.matched);
   const mov=cur.filter(t=>t.speed>=40).length;
-  const stop=cur.filter(t=>t.speed<15&&t.age>4).length;
+  const stop=cur.filter(t=>t.speed<15&&(t.ageSec||0)>2).length;
   const wait=cur.reduce((m,t)=>Math.max(m,t.still||0),0);
-  admin('/api/demand?veh='+cur.length+'&mov='+mov+'&stop='+stop+'&wait='+Math.round(wait),false).catch(()=>{});
+  admin('/api/demand?veh='+cur.length+'&mov='+mov+'&stop='+stop+'&wait='+Math.round(wait),false).then(()=>demandBusy=false).catch(()=>{demandBusy=false});
 }
+let cropCv=null;
 function cropOf(src,b){
+  if(!cropCv)cropCv=document.createElement('canvas');
+  cropCv.width=cropCv.height=224;
   const px=b[2]*.15,py=b[3]*.15,x=Math.max(0,b[0]-px),y=Math.max(0,b[1]-py);
   const w=Math.min(src.width-x,b[2]+2*px),h=Math.min(src.height-y,b[3]+2*py);
-  const c=document.createElement('canvas');c.width=c.height=224;
-  c.getContext('2d').drawImage(src,x,y,Math.max(8,w),Math.max(8,h),0,0,224,224);return c;
+  cropCv.getContext('2d').drawImage(src,x,y,Math.max(8,w),Math.max(8,h),0,0,224,224);return cropCv;
 }
 const ambOf=r=>r.reduce((m,x)=>/ambulance/i.test(x.className)?Math.max(m,x.probability):m,0);
 async function preLoop(){
   if(document.hidden){setTimeout(preLoop,AI_MS);return}
   try{
-    const g=grayFull();
+    const snap=frameSnap;
+    if(!snap||snap.fid===lastAiFid){setTimeout(preLoop,AI_MS);return}
+    lastAiFid=snap.fid;
+    const g=grayFull(snap.bmp);
     if(g){
       const now=Date.now();
-      const dg=grayDetect();const sc=g.width/dg.width;
+      const dg=grayDetect(g);const sc=g.width/dg.width;
       const raw=await det.detect(dg,20);
       updateTracks(raw.filter(d=>VEHICLES.test(d.class)&&d.score>=MIN_SCORE).map(d=>({class:d.class,score:d.score,bbox:[d.bbox[0]*sc,d.bbox[1]*sc,d.bbox[2]*sc,d.bbox[3]*sc]})));
       const cur=tracks.filter(t=>t.matched);
@@ -556,19 +589,23 @@ async function preLoop(){
       let ov=0;const hit=new Set();
       for(let i=0;i<cur.length;i++)for(let j=i+1;j<cur.length;j++){
         const A=cur[i],B=cur[j];
-        if(A.age<3||B.age<3||Math.max(A.moved,B.moved)<MOVE_PX)continue;
+        if((A.ageSec||0)<1||(B.ageSec||0)<1||Math.max(A.moved,B.moved)<MOVE_PX)continue;
         const o=overlapMin(A.bbox,B.bbox);
+        const iou=overlapFrac(A.bbox,B.bbox);
         const cdist=Math.hypot(A.cx-B.cx,A.cy-B.cy);
-        if(o>=OVERLAP&&cdist<Math.min(A.bbox[2],B.bbox[2])*1.2){hit.add(A.id);hit.add(B.id)}
-        if(o>ov)ov=o;
+        const pkey=A.id<B.id?A.id+'-'+B.id:B.id+'-'+A.id;
+        const prevD=pairPrevDist.get(pkey);pairPrevDist.set(pkey,cdist);
+        const closing=prevD===undefined||cdist<prevD;
+        if(o>=OVERLAP&&iou>0.08&&closing&&cdist<Math.min(A.bbox[2],B.bbox[2])*1.2){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
       }
+      if(pairPrevDist.size>200)pairPrevDist.clear();
       
       let flip=0;
       for(const t of cur){
         const r=t.bbox[2]/t.bbox[3];
         if(t.r0===undefined)t.r0=r;
-        else if(t.age<6)t.r0+=.3*(r-t.r0);
-        else if(Math.abs(r/t.r0-1)>FLIP_RATIO&&t.speed<MOVE_PX)t.flipCnt++;
+        else if((t.ageSec||0)<1.2)t.r0+=.3*(r-t.r0);
+        else if(Math.abs(r/t.r0-1)>FLIP_RATIO&&t.speed<10)t.flipCnt++;
         else t.flipCnt=Math.max(0,t.flipCnt-1);
         if(t.flipCnt>=FLIP_NEED)hit.add(t.id);
         if(t.flipCnt>flip)flip=t.flipCnt;
@@ -577,14 +614,16 @@ async function preLoop(){
       const why=flip>=FLIP_NEED&&ov<OVERLAP?'AI: vehicle overturned':'AI: vehicles collided';
 
       
-      let ambS=ambOf(await mob.classify(g,5));
-      cur.forEach(t=>t.amb=(t.amb||0)*0.5);
+      ambIter++;let ambS=ambIter%2===0?ambOf(await mob.classify(g,5)):0;
+      cur.forEach(t=>{if(now-(t.ambAt||0)>3000)t.amb=0;else t.amb=(t.amb||0)*0.5});
       if(cur.length){
-        for(let k2=0;k2<Math.min(3,cur.length);k2++){
-          const t=cur[(ambCursor+k2)%cur.length];
-          t.ambAt=now;t.amb=ambOf(await mob.classify(cropOf(g,t.bbox),5));
-        }
-        ambCursor=(ambCursor+3)%cur.length;
+        try{
+          for(let k2=0;k2<Math.min(3,cur.length);k2++){
+            const t=cur[(ambCursor+k2)%cur.length];
+            t.ambAt=now;t.amb=ambOf(await mob.classify(cropOf(g,t.bbox),5));
+          }
+        }catch(e){console.log(e)}
+        finally{ambCursor=(ambCursor+3)%cur.length}
       }
       for(const t of cur)if(t.amb>ambS)ambS=t.amb;
 
@@ -619,7 +658,10 @@ async function loadTM(src){
 async function tmLoop(){
   if(document.hidden){setTimeout(tmLoop,AI_MS);return}
   try{
-    const c=grayFrame();
+    const snap=frameSnap;
+    if(!snap||snap.fid===lastTmFid){setTimeout(tmLoop,AI_MS);return}
+    lastTmFid=snap.fid;
+    const c=grayFrame(snap.bmp);
     if(c){
       const pr=(await tm.predict(c)).map(x=>x.probability);
       pr.forEach((v,i)=>setBar(i,v,(i===iAcc&&v>=TH_ACC)||(i===iAmb&&v>=TH_AMB)));
@@ -635,8 +677,12 @@ let ocrOn=false,worker=null,seenTs={};
 
 function findPlates(text){
   const out=new Set();
-  const add=v=>{const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');const dig=(n.match(/\d/g)||[]).length;const letc=(n.match(/[A-Z]/g)||[]).length;if(n.length>=5&&n.length<=13&&dig>=3&&letc>=1)out.add(n)};
-  for(const line of String(text).split('\n')){for(const m of line.toUpperCase().match(/[A-Z0-9][A-Z0-9 \-]{2,}[A-Z0-9]/g)||[])add(m);add(line)}
+  const add=v=>{const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');if(/^[A-Z]{1,3}\d{1,3}[A-Z]{0,3}\d{2,5}$/.test(n))out.add(n)};
+  for(const line of String(text).split('\n')){
+    const toks=line.toUpperCase().match(/[A-Z0-9]+/g)||[];
+    for(let i=0;i<toks.length;i++){let joined='';for(let j=i;j<Math.min(toks.length,i+5);j++){joined+=toks[j];if(joined.length>13)break;add(joined)}}
+    add(line);
+  }
   const sorted=[...out].sort((a,b)=>b.length-a.length);const kept=[];
   for(const c of sorted){if(!kept.some(k=>k.includes(c)))kept.push(c)}
   return kept;
@@ -660,10 +706,12 @@ function joinGaps(L,w,h,r){
   for(let y=0;y<h;y++){const o=y*w;for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let xx=x+j;xx=xx<0?0:xx>=w?w-1:xx;const v=L[o+xx];if(v<m)m=v}t[o+x]=m}}
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let yy=y+j;yy=yy<0?0:yy>=h?h-1:yy;const v=t[yy*w+x];if(v<m)m=v}L[y*w+x]=m}
 }
-function prep(sx,sy,sw,sh,target){
-  const k=Math.min(6,Math.max(1,target/Math.max(sw,sh)));
-  const c=document.createElement('canvas');c.width=Math.round(sw*k);c.height=Math.round(sh*k);
-  const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(lastBmp,sx,sy,sw,sh,0,0,c.width,c.height);
+let prepCv=null,invCv=null;
+function prep(sx,sy,sw,sh,target,srcBmp){
+  let k=Math.min(6,Math.max(1,target/Math.max(sw,sh)));
+  if(sw*sh*k*k>2500000)k=Math.sqrt(2500000/(sw*sh));
+  if(!prepCv)prepCv=document.createElement('canvas');const c=prepCv;c.width=Math.round(sw*k);c.height=Math.round(sh*k);
+  const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(srcBmp||lastBmp,sx,sy,sw,sh,0,0,c.width,c.height);
   const im=g.getImageData(0,0,c.width,c.height),d=im.data,w=c.width,h=c.height,n=w*h;
   let L=new Float32Array(n),mn=255,mx=0;
   for(let i=0;i<n;i++){const v=d[4*i]*.3+d[4*i+1]*.59+d[4*i+2]*.11;L[i]=v;if(v<mn)mn=v;if(v>mx)mx=v}
@@ -676,13 +724,14 @@ function prep(sx,sy,sw,sh,target){
   g.putImageData(im,0,0);return c;
 }
 function invertCanvas(c){
-  const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.drawImage(c,0,0);
+  if(!invCv)invCv=document.createElement('canvas');const o=invCv;o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.drawImage(c,0,0);
   const im=g.getImageData(0,0,o.width,o.height),d=im.data;
   for(let i=0;i<d.length;i+=4){d[i]=d[i+1]=d[i+2]=255-d[i]}
   g.putImageData(im,0,0);return o;
 }
-function ocrRects(){
-  const W=lastBmp.width,H=lastBmp.height,r=[];
+function ocrRects(W,H){
+  if(W===undefined){W=lastBmp.width;H=lastBmp.height}
+  const r=[];
   if(zone)return [[zone[0]*W,zone[1]*H,zone[2]*W,zone[3]*H,1100]];     
   for(const o of overlay.slice(0,4)){
     const px=o.b[2]*.2,py=o.b[3]*.2,x=Math.max(0,o.b[0]-px),y=Math.max(0,o.b[1]-py);
@@ -705,21 +754,23 @@ let ocrFrame=0,ocrFailStreak=0;
 async function ocrLoop(){
   if(!ocrOn)return;
   try{
-    if(lastBmp&&!document.hidden){
+    const snap=frameSnap;
+    if(snap&&snap.fid!==lastOcrFid&&!document.hidden){
+      lastOcrFid=snap.fid;
       const want=zone?'7':'11';
       if(want!==psm){await worker.setParameters({tessedit_pageseg_mode:want});psm=want}
-      const fid=camFrameId;
+      const fid=snap.fid;
       const candidates=new Set();
-      for(const r of ocrRects()){
+      for(const r of ocrRects(snap.bmp.width,snap.bmp.height)){
         if(!ocrOn)break;
         if(r[2]<8||r[3]<8)continue;
         let found=[];
-        const base=prep(r[0],r[1],r[2],r[3],r[4]);
+        const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
         for(const inv of [false,true]){
           const c=inv?invertCanvas(base):base;
           const res=await worker.recognize(c);
           const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
-          const words=hasWords?res.data.words.filter(w=>w.confidence==null||w.confidence>=40).map(w=>w.text).join(' '):'';
+          const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
           found=findPlates(hasWords?words:res.data.text);
           if(found.length)break;
         }
@@ -736,7 +787,6 @@ async function ocrLoop(){
   setTimeout(ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
 
-if(!pin){pin=prompt('Admin PIN')||'';if(pin)sessionStorage.setItem('pin',pin);}
 setInterval(poll,800);poll();frame();startAI();startOCR();   
 </script></body></html>
 )rawliteral";
