@@ -106,8 +106,10 @@ uint32_t setGreenMs = 15000, setRedMs = 15000, setAmbCapMs = 45000;
 uint32_t ambStartAt = 0, pinFails = 0, pinLockUntil = 0;
 bool ambBlocked = false;
 int demVeh = 0, demMov = 0, demStop = 0, demWait = 0; uint32_t demAt = 0;
-bool secretsOk = true, servicesStarted = false, ntpStarted = false, mdnsStarted = false;
-uint32_t lastFrameAt = 0, lastAmbHitAt = 0, ambBlockedAt = 0;
+bool secretsOk = true, apSecretOk = true, ntpStarted = false, mdnsStarted = false;
+volatile uint32_t lastFrameAt = 0;
+uint32_t lastAmbHitAt = 0, ambBlockedAt = 0;
+int jpegQ = 20;
 struct IpFail { char ip[16]; uint8_t fails; uint32_t lockUntil; };
 IpFail ipFails[8]; int ipFailNext = 0;
 bool deadlineActive(uint32_t deadline, uint32_t now) { return deadline != 0 && (int32_t)(deadline - now) > 0; }
@@ -157,6 +159,7 @@ bool listHas(const String& csv, const String& p) {
     while (en < len && b[en] != ',') en++;
     if (en > st) {
       if (tokenEq(b, st, en, p)) return true;
+      if (en - st == 4 && p.length() > 4 && memcmp(b + st, p.c_str() + p.length() - 4, 4) == 0) return true;  // legacy last-4 (reg/PUC only; stolen is exact-only)
       if (FUZZY_MATCH) { String x = csv.substring(st, en); if (near1(x, p)) return true; }
     }
     st = en + 1;
@@ -211,9 +214,11 @@ uint32_t dynRedMs(uint32_t now) {
   return clampMs(r, 3000, 120000);
 }
 void saveCounters() {
-  prefs.putUInt("nacc", nAcc); prefs.putUInt("namb", nAmb);
-  prefs.putUInt("nstl", nStl); prefs.putUInt("nvio", nVio);
-  prefs.putUInt("accid", accId); prefs.putUInt("stlid", stlId); prefs.putUInt("vioid", vioId);
+  bool ok = true;
+  ok &= prefs.putUInt("nacc", nAcc); ok &= prefs.putUInt("namb", nAmb);
+  ok &= prefs.putUInt("nstl", nStl); ok &= prefs.putUInt("nvio", nVio);
+  ok &= prefs.putUInt("accid", accId); ok &= prefs.putUInt("stlid", stlId); ok &= prefs.putUInt("vioid", vioId);
+  if (!ok) Serial.println("WARNING: counter persistence failed (NVS full?)");
 }
 
 void raiseAccident(const char* why) {
@@ -235,7 +240,11 @@ void raiseAccident(const char* why) {
 bool storeFrame(camera_fb_t* fb) {
   if (!fb || !fb->buf || fb->len == 0 || !lastJpg) return false;
   if (fb->format == PIXFORMAT_JPEG) {
-    if (fb->len > JPG_CAP) return false;
+    if (fb->len > JPG_CAP) {
+      sensor_t* sn = esp_camera_sensor_get();
+      if (sn && sn->set_quality && jpegQ < 63) { jpegQ += 8; sn->set_quality(sn, jpegQ); Serial.print("native JPEG oversize — quality stepped to "); Serial.println(jpegQ); }
+      return false;
+    }
     if (mux) xSemaphoreTake(mux, portMAX_DELAY);
     memcpy(lastJpg, fb->buf, fb->len); lastLen = fb->len; lastFrameAt = millis();
     if (mux) xSemaphoreGive(mux);
@@ -322,7 +331,7 @@ IpFail* failSlot(const String& ip) {
   IpFail* f = failFind(ip);
   if (f) return f;
   for (int i = 0; i < 8; i++) if (!ipFails[i].ip[0]) { f = &ipFails[i]; break; }
-  if (!f) for (int i = 0; i < 8; i++) if (!deadlineActive(ipFails[i].lockUntil, now)) { f = &ipFails[i]; break; }
+  if (!f) for (int k = 0; k < 8; k++) { int i = (ipFailNext + k) % 8; if (!deadlineActive(ipFails[i].lockUntil, now)) { f = &ipFails[i]; ipFailNext = (i + 1) % 8; break; } }
   if (!f) return nullptr;
   memset(f, 0, sizeof(*f));
   strlcpy(f->ip, ip.c_str(), sizeof(f->ip));
@@ -362,7 +371,12 @@ bool authed() {
   server.send(403, "text/plain", "bad pin"); return false;
 }
 bool ctlAuthed() {
-  if (secretsOk && secretEq(server.header("X-Token"), CW_CTL_TOKEN)) return true;
+  if (!secretsOk) { server.send(503, "text/plain", "secrets not configured"); return false; }
+  String ip = server.client().remoteIP().toString();
+  if (ipLocked(ip)) { server.send(401, "text/plain", "unauthorized"); return false; }
+  String hdr = server.header("X-Token");
+  if (hdr.length() && secretEq(hdr, CW_CTL_TOKEN)) { failReset(ip); return true; }
+  if (hdr.length()) failRecord(ip);
   server.send(401, "text/plain", "unauthorized");
   return false;
 }
@@ -517,9 +531,9 @@ void hPlate() {
   }
   bool stlShowing = stolen && deadlineActive(stlUntil, now) && String(stlPlate) == p;
   String resp = "ok";
-  if (confirmed && stlShowing) resp = "STOLEN";
-  else if (confirmed && (raisedVio || deadlineActive(vioUntil, now)) && (fl & 6)) resp = "FLAG";
-  else if (confirmed && (fl & 6)) resp = "FLAG";
+  if (confirmed && stolen) resp = stlShowing ? "STOLEN" : "FLAG";  // confirmed stolen, cooling down: still alert-worthy
+  else if (confirmed && raisedVio) resp = "FLAG";
+  else if (confirmed && (fl & 6) && deadlineActive(vioUntil, now) && String(vioPlate) == p) resp = "FLAG";
   server.send(200, "text/plain", resp);
 }
 
@@ -547,7 +561,7 @@ void hListDel() {
   while (s0 <= (int)L->length()) {
     int e = L->indexOf(',', s0); if (e < 0) e = L->length();
     String p = L->substring(s0, e);
-    bool drop = p.length() && (p == n || p == last4);
+    bool drop = p.length() && (p == n || (strcmp(key, "stolen") != 0 && p == last4));
     if (p.length() && !drop) { if (out.length()) out += ","; out += p; }
     s0 = e + 1;
   }
@@ -631,7 +645,7 @@ void setup() {
     };
     if (badSecret(CW_ADMIN_PIN) || strlen(CW_ADMIN_PIN) < 6) { secretsOk = false; Serial.println("ERROR: CW_ADMIN_PIN must be >=6 chars and not a placeholder — auth REFUSED until fixed in config.h"); }
     if (badSecret(CW_CTL_TOKEN) || strlen(CW_CTL_TOKEN) < 16) { secretsOk = false; Serial.println("ERROR: CW_CTL_TOKEN must be >=16 chars and not a placeholder — auth REFUSED until fixed in config.h"); }
-    if (badSecret(CW_AP_PASS) || strlen(CW_AP_PASS) < 8 || strlen(CW_AP_PASS) > 63) { secretsOk = false; Serial.println("ERROR: CW_AP_PASS must be 8-63 chars and not a placeholder — fix in config.h"); }
+    if (badSecret(CW_AP_PASS) || strlen(CW_AP_PASS) < 8 || strlen(CW_AP_PASS) > 63) { secretsOk = false; apSecretOk = false; Serial.println("ERROR: CW_AP_PASS must be 8-63 chars and not a placeholder — fix in config.h"); }
   }
 
   lastJpg = (uint8_t*)bigAlloc(JPG_CAP); accJpg = (uint8_t*)bigAlloc(JPG_CAP); sendBuf = (uint8_t*)bigAlloc(JPG_CAP);
@@ -650,7 +664,8 @@ void setup() {
       while (a <= (int)csv.length()) {
         int b = csv.indexOf(',', a); if (b < 0) b = csv.length();
         String tok = csv.substring(a, b);
-        if (tok.length() >= 4 && tok.length() <= 23) { if (out.length()) out += ","; out += tok; }
+        tok.toUpperCase();
+        if (tok.length() >= 4 && tok.length() <= 23 && !listHasExactOnly(out, tok)) { if (out.length()) out += ","; out += tok; }
         a = b + 1;
       }
       csv = out;
@@ -670,18 +685,22 @@ void setup() {
 
   WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
-  if (!WiFi.softAP(AP_SSID, AP_PASS)) Serial.println("ERROR: softAP failed — check CW_AP_PASS length (8-63 chars)");
+  if (apSecretOk) { if (!WiFi.softAP(AP_SSID, AP_PASS)) Serial.println("ERROR: softAP failed — check CW_AP_PASS (8-63 chars)"); }
+  else Serial.println("ERROR: AP not started — CW_AP_PASS empty/short/placeholder, fix config.h");
   if (STA_SSID[0]) WiFi.begin(STA_SSID, STA_PASS);
   else Serial.println("AP-only mode (no STA SSID configured)");
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) { delay(250); Serial.print("."); }
-  Serial.println();
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("Dashboard:  http://" + WiFi.localIP().toString());
-    configTime(CW_NTP_TZ_SEC, 0, "pool.ntp.org", "time.google.com");     
-    if (MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); Serial.print("or http://"); Serial.print(CW_HOSTNAME); Serial.println(".local"); }
-  } else {
-    Serial.println("No venue WiFi. Join WiFi '" + String(AP_SSID) + "' and open http://192.168.4.1");
+  if (STA_SSID[0]) {
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) { delay(250); Serial.print("."); }
+    Serial.println();
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.println("Dashboard:  http://" + WiFi.localIP().toString());
+      configTime(CW_NTP_TZ_SEC, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true;
+      if (MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; Serial.print("or http://"); Serial.print(CW_HOSTNAME); Serial.println(".local"); }
+      else Serial.println("WARNING: mDNS start failed at boot (will retry in loop)");
+    } else {
+      Serial.println("No venue WiFi. Join WiFi '" + String(AP_SSID) + "' and open http://192.168.4.1");
+    }
   }
 
   server.on("/", []() { server.send_P(200, "text/html", INDEX_HTML); });
@@ -715,30 +734,29 @@ void setup() {
 }
 
 void loop() {
+  if (ambBlocked && !deadlineActive(ambBlockedAt, millis())) { ambBlocked = false; ambBlockedAt = 0; lastAmbHitAt = 0; ambStartAt = 0; }
   server.handleClient();
   uint32_t now = millis();
   static bool ambPrev = false;
-  static bool staWasDown = false;
   bool a = ambNow();
   if (a && !ambPrev) logEvent("Ambulance detected: green corridor");
   if (a && !ambBlocked && ambStartAt && now - ambStartAt > setAmbCapMs) {
     ambUntil = 0; ambBlocked = true; ambBlockedAt = now + 120000UL;
     logEvent("Ambulance corridor capped — back to normal");
   }
-  if (ambBlocked && !deadlineActive(ambBlockedAt, now)) { ambBlocked = false; lastAmbHitAt = 0; }
+  if (ambBlocked && !deadlineActive(ambBlockedAt, now)) { ambBlocked = false; ambBlockedAt = 0; lastAmbHitAt = 0; ambStartAt = 0; }
   if (!a && ambPrev) logEvent("Ambulance passed: back to normal");
   ambPrev = a;
   static uint32_t lastWifiTry = 0;
   static uint32_t lastSvcTry = 0;
   if (STA_SSID[0] && WiFi.status() != WL_CONNECTED) {
-    staWasDown = true;
+    ntpStarted = false; mdnsStarted = false;
     if (!lastWifiTry || now - lastWifiTry > 30000) { lastWifiTry = now; WiFi.reconnect(); }
   }
-  if (STA_SSID[0] && WiFi.status() == WL_CONNECTED && (!ntpStarted || !mdnsStarted) && now - lastSvcTry > 10000) {
+  if (STA_SSID[0] && WiFi.status() == WL_CONNECTED && (!ntpStarted || !mdnsStarted) && (!lastSvcTry || now - lastSvcTry > 10000)) {
     lastSvcTry = now;
     if (!ntpStarted) { configTime(CW_NTP_TZ_SEC, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; }
-    if (!mdnsStarted && MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; servicesStarted = true; Serial.println("STA services up: NTP + mDNS"); }
-    staWasDown = false;
+    if (!mdnsStarted && MDNS.begin(CW_HOSTNAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; Serial.println("STA services up: NTP + mDNS"); }
   }
   delay(2);
 }

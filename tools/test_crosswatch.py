@@ -51,7 +51,7 @@ check('no ?pin= / &pin= in dashboard', '?pin=' not in page and '&pin=' not in pa
 check('dashboard sends X-Pin header', "'X-Pin':pin" in page or '"X-Pin"' in page)
 check('ESP32 checks X-Pin header', 'server.header("X-Pin")' in esp32)
 check('ESP32 checks X-Token header', 'server.header("X-Token")' in esp32)
-check('controller sends X-Token header', 'addHeader("X-Token"' in ctl)
+check('controller sends X-Token header', 'X-Token:' in ctl or 'addHeader("X-Token"' in ctl)
 
 # 7. Secrets are not in committed sources (config.h is git-ignored; examples are templates).
 for p in (r'firmware/esp32_cam/esp32_cam.ino', r'firmware/controller/controller.ino', r'firmware/esp32_cam/page.h'):

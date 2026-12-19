@@ -215,6 +215,7 @@ function admin(path,canPrompt){
 const authHdr=()=>pin?{'X-Pin':pin}:{};
 let evidenceSeq=0,evidenceCtl=null,evidBusy=false,evidForId=-1;
 async function fetchEvidence(forId){
+  if(evidBusy&&forId!==undefined&&forId!==evidForId&&evidenceCtl)evidenceCtl.abort();
   if(evidBusy)return false;
   evidBusy=true;
   const seq=++evidenceSeq;
@@ -228,9 +229,10 @@ async function fetchEvidence(forId){
     const blob=await r.blob();
     if(seq!==evidenceSeq)return false;
     const old=$('evi').src;if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
+    if(forId!==undefined&&forId!==lastAcc)return false;
     $('evi').src=URL.createObjectURL(blob);if(forId!==undefined)evidForId=forId;return true;
   }catch(e){return false}
-  finally{clearTimeout(to);evidBusy=false;if(evidenceCtl===ctl)evidenceCtl=null}
+  finally{clearTimeout(to);if(evidenceCtl===ctl){evidenceCtl=null;evidBusy=false}}
 }
 const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast('Failed — check camera connection')});
 
@@ -318,7 +320,7 @@ function draw(){
 }
 const fpos=e=>{const r=cv.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
 cv.addEventListener('pointerdown',e=>{if(!zoneMode)return;const p=fpos(e);drag=[p[0],p[1],0,0];drag.o=p;drag.id=e.pointerId;try{cv.setPointerCapture(e.pointerId)}catch(x){}e.preventDefault()});
-cv.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const p=fpos(e),o=drag.o;drag=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];drag.o=o;draw()});
+cv.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const p=fpos(e),o=drag.o;const did=drag.id;drag=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];drag.o=o;drag.id=did;draw()});
 cv.addEventListener('pointerup',e=>{
   if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';
   if(d[2]<.03||d[3]<.03){toast('Zone too small, drag a bigger box');draw();return}
@@ -328,13 +330,13 @@ cv.addEventListener('pointerup',e=>{
 const cancelDrag=e=>{if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';draw()};
 cv.addEventListener('pointercancel',cancelDrag);
 cv.addEventListener('lostpointercapture',cancelDrag);
-let camFrameId=0;
+let camFrameId=0,ocrSnapBmp=null;
 async function frame(){
   if(!document.hidden&&stateOk){
     const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),2500);
     try{
       const r=await fetch('/capture?'+Date.now(),{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};const inRing=ring.some(f=>f.b===old);const inClip=clipFrames&&clipFrames.some(f=>f.b===old);if(old&&old!==lastBmp&&!inRing&&!inClip)old.close();draw();recordClip();}
+      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};const inRing=ring.some(f=>f.b===old);const inClip=clipFrames&&clipFrames.some(f=>f.b===old);if(old&&old!==lastBmp&&!inRing&&!inClip&&old!==ocrSnapBmp)old.close();draw();recordClip();}
     }catch(e){}finally{clearTimeout(to)}
   }
   setTimeout(frame,90);
@@ -350,7 +352,7 @@ $('bMute').onclick=()=>act('/api/mute?v='+(S&&S.mute?0:1));
 $('inSetG').addEventListener('input',()=>inGDirty=true);$('inSetR').addEventListener('input',()=>inRDirty=true);
 $('bSet').onclick=()=>{if(!S||!S.set){toast('Wait for camera data first');return}const g=parseInt($('inSetG').value),r=parseInt($('inSetR').value);if(!(g>=3&&g<=120&&r>=3&&r<=120)){toast('Enter 3-120 seconds');return}act('/api/settings?g='+(g*1000)+'&r='+(r*1000)+'&acap='+S.set.acap,'Timings saved').then(t=>{if(t==='ok'){inGDirty=false;inRDirty=false}})};
 $('bLocClear').onclick=()=>act('/api/loc?clear=1','Location cleared').then(t=>{if(t==='ok'){$('inLocN').value='';$('inLocC').value=''}});
-$('bDl').onclick=async()=>{try{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});clearTimeout(to);if(!r.ok){toast('No evidence photo');return}const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='crosswatch-evidence.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('Download failed')}};
+$('bDl').onclick=async()=>{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);try{const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});if(!r.ok){toast('No evidence photo');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='crosswatch-evidence.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('Download failed')}finally{clearTimeout(to)}};
 $('bCsv').onclick=()=>{const rows=(S&&S.ev)?S.ev.slice().reverse().map(e=>'"'+String(e[0]).replace(/"/g,'""')+'","'+String(e[1]).replace(/"/g,'""')+'"').join('\n'):'';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['time,event\n'+rows],{type:'text/csv'}));a.download='crosswatch-log.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
 $('bAckV').onclick=()=>act('/api/resolve?type=vio','Dismissed');
 $('bZone').onclick=()=>{zoneMode=!zoneMode;cv.style.cursor=zoneMode?'crosshair':'';cv.style.touchAction=zoneMode?'none':'';$('bZone').textContent=zoneMode?'Drag on the picture...':'Set plate zone'};
@@ -388,7 +390,7 @@ const CLIP_N=36, CLIP_POST=10;
 let ring=[],postRoll=0,clipFrames=null,clipRun=0;
 async function recordClip(){
   ring.push({b:lastBmp,t:Date.now()});
-  while(ring.length>CLIP_N+CLIP_POST){const ev=ring.shift();if(ev.b!==lastBmp&&!(clipFrames&&clipFrames.some(f=>f.b===ev.b)))try{ev.b.close()}catch(e){}}
+  while(ring.length>CLIP_N+CLIP_POST){const ev=ring.shift();if(ev.b!==lastBmp&&ev.b!==ocrSnapBmp&&!(clipFrames&&clipFrames.some(f=>f.b===ev.b)))try{ev.b.close()}catch(e){}}
   if(postRoll>0&&--postRoll===0){
     const oldClip=clipFrames;clipFrames=ring;ring=[];
     if(oldClip)oldClip.forEach(f=>{if(f.b!==lastBmp&&!clipFrames.some(g=>g.b===f.b))try{f.b.close()}catch(e){}});
@@ -428,6 +430,7 @@ $('bLoc').onclick=()=>{
   act('/api/loc?name='+encodeURIComponent(n)+'&lat='+lat+'&lon='+lon,'Location saved');
 };
 
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('ai timeout')),ms))]);
 const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');const to=setTimeout(()=>{s.remove();no(new Error('timeout'))},15000);s.src=src;s.onload=()=>{clearTimeout(to);ok()};s.onerror=()=>{clearTimeout(to);no(new Error('load'))};document.head.appendChild(s)});
 
 
@@ -468,7 +471,7 @@ $('bSave').onclick=savePhoto;
 $('bBurst').onclick=()=>{for(let i=0;i<10;i++)setTimeout(savePhoto,i*400);toast('Saving 10 photos, 0.4 s apart')};
 
 
-let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],hAmb=[],accArmed=true,lastAmbSent=0,lastAmbClearSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
+let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],hAmb=[],accArmed=true,lastAmbSent=0,lastAmbClearSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,accPending=false,ambPending=false,ambClearPending=false,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
 function aiMsg(t,state){$('aiSt').textContent=t;$('aiPill').textContent='AI: '+(state||'loading');$('aiPill').className='pill '+(state==='running'?'ok':(state==='error'?'bad':''))}
 function makeBars(names){$('aiBars').innerHTML=names.map((l,i)=>'<span class="n">'+esc(l)+'</span><span class="b"><i id="bar'+i+'"></i></span><span class="v" id="val'+i+'">0%</span>').join('')}
 function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.width=(f*100).toFixed(0)+'%';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
@@ -477,16 +480,18 @@ function push(a,v){a.push(v);if(a.length>cfg.win)a.shift()}
 function decide(accHit,accNow,accWhy,ambHit){
   push(hAcc,accHit);push(hAmb,ambHit);
   const nA=hAcc.filter(Boolean).length,nM=hAmb.filter(Boolean).length,t=Date.now();
-  if(nA>=cfg.acc&&accArmed){
-    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accArmed=false;setTimeout(poll,150)}).catch(()=>{});
+  if(nA>=cfg.acc&&accArmed&&!accPending){
+    accPending=true;
+    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accPending=false;accArmed=false;setTimeout(poll,150)}).catch(()=>{accPending=false});
   }
   if(nA===0&&!accNow)accArmed=true;
   if(ambHit)ambMissStreak=0;else ambMissStreak++;
-  if(nM>=cfg.amb&&t-lastAmbSent>1000){
+  if(nM>=cfg.amb&&t-lastAmbSent>1000&&!ambPending){
+    ambPending=true;
     lastAmbSent=t;
-    admin('/api/amb',false).then(()=>{ambActiveSent=true;setTimeout(poll,150)}).catch(()=>{lastAmbSent=0});
+    admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;setTimeout(poll,150)}).catch(()=>{ambPending=false;lastAmbSent=0});
   }
-  if(ambActiveSent&&!ambHit&&ambMissStreak>=6&&t-lastAmbClearSent>5000){lastAmbClearSent=t;admin('/api/ambclear',false).then(()=>{ambActiveSent=false}).catch(()=>{});}
+  if(ambActiveSent&&!ambClearPending&&!ambHit&&ambMissStreak>=6&&t-lastAmbClearSent>5000){ambClearPending=true;lastAmbClearSent=t;admin('/api/ambclear',false).then(()=>{ambClearPending=false;ambActiveSent=false}).catch(()=>{ambClearPending=false});}
 }
 async function startAI(){
   let savedUrl='';try{savedUrl=localStorage.getItem('modelUrl')||''}catch(e){}
@@ -581,7 +586,7 @@ async function preLoop(){
     if(g){
       const now=Date.now();
       const dg=grayDetect(g);const sc=g.width/dg.width;
-      const raw=await det.detect(dg,20);
+      const raw=await withTimeout(det.detect(dg,20),8000);
       updateTracks(raw.filter(d=>VEHICLES.test(d.class)&&d.score>=MIN_SCORE).map(d=>({class:d.class,score:d.score,bbox:[d.bbox[0]*sc,d.bbox[1]*sc,d.bbox[2]*sc,d.bbox[3]*sc]})));
       const cur=tracks.filter(t=>t.matched);
 
@@ -595,10 +600,14 @@ async function preLoop(){
         const cdist=Math.hypot(A.cx-B.cx,A.cy-B.cy);
         const pkey=A.id<B.id?A.id+'-'+B.id:B.id+'-'+A.id;
         const prevD=pairPrevDist.get(pkey);pairPrevDist.set(pkey,cdist);
-        const closing=prevD===undefined||cdist<prevD;
+        const closing=prevD!==undefined&&cdist<prevD;
         if(o>=OVERLAP&&iou>0.08&&closing&&cdist<Math.min(A.bbox[2],B.bbox[2])*1.2){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
       }
-      if(pairPrevDist.size>200)pairPrevDist.clear();
+      if(pairPrevDist.size>200){
+        const alive=new Set(tracks.map(t=>t.id));
+        for(const kk of [...pairPrevDist.keys()]){const parts=kk.split('-');if(!alive.has(+parts[0])||!alive.has(+parts[1]))pairPrevDist.delete(kk)}
+        if(pairPrevDist.size>200)pairPrevDist.clear();
+      }
       
       let flip=0;
       for(const t of cur){
@@ -614,13 +623,13 @@ async function preLoop(){
       const why=flip>=FLIP_NEED&&ov<OVERLAP?'AI: vehicle overturned':'AI: vehicles collided';
 
       
-      ambIter++;let ambS=ambIter%2===0?ambOf(await mob.classify(g,5)):0;
+      ambIter++;let ambS=ambIter%2===0?ambOf(await withTimeout(mob.classify(g,5),8000)):0;
       cur.forEach(t=>{if(now-(t.ambAt||0)>3000)t.amb=0;else t.amb=(t.amb||0)*0.5});
       if(cur.length){
         try{
           for(let k2=0;k2<Math.min(3,cur.length);k2++){
             const t=cur[(ambCursor+k2)%cur.length];
-            t.ambAt=now;t.amb=ambOf(await mob.classify(cropOf(g,t.bbox),5));
+            t.ambAt=now;t.amb=ambOf(await withTimeout(mob.classify(cropOf(g,t.bbox),5),8000));
           }
         }catch(e){console.log(e)}
         finally{ambCursor=(ambCursor+3)%cur.length}
@@ -663,7 +672,7 @@ async function tmLoop(){
     lastTmFid=snap.fid;
     const c=grayFrame(snap.bmp);
     if(c){
-      const pr=(await tm.predict(c)).map(x=>x.probability);
+      const pr=(await withTimeout(tm.predict(c),8000)).map(x=>x.probability);
       pr.forEach((v,i)=>setBar(i,v,(i===iAcc&&v>=TH_ACC)||(i===iAmb&&v>=TH_AMB)));
       const a=iAcc>=0?pr[iAcc]:0,m=iAmb>=0?pr[iAmb]:0;
       decide(a>=TH_ACC,a>=0.3,'AI: '+(iAcc>=0?labels[iAcc]:'accident')+' '+Math.round(a*100)+'%',m>=TH_AMB);
@@ -756,7 +765,7 @@ async function ocrLoop(){
   try{
     const snap=frameSnap;
     if(snap&&snap.fid!==lastOcrFid&&!document.hidden){
-      lastOcrFid=snap.fid;
+      lastOcrFid=snap.fid;ocrSnapBmp=snap.bmp;
       const want=zone?'7':'11';
       if(want!==psm){await worker.setParameters({tessedit_pageseg_mode:want});psm=want}
       const fid=snap.fid;
@@ -768,7 +777,7 @@ async function ocrLoop(){
         const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
         for(const inv of [false,true]){
           const c=inv?invertCanvas(base):base;
-          const res=await worker.recognize(c);
+          const res=await withTimeout(worker.recognize(c),15000);
           const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
           const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
           found=findPlates(hasWords?words:res.data.text);
@@ -782,8 +791,8 @@ async function ocrLoop(){
         if(!seenTs[n]||t-seenTs[n]>10000){seenTs[n]=t;admin('/api/plate?n='+encodeURIComponent(n),false).catch(()=>{})}
       }
     }
-  ocrFailStreak=0;
-  }catch(e){console.log(e);ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors — reload the page.';return;}}
+  ocrSnapBmp=null;ocrFailStreak=0;
+  }catch(e){ocrSnapBmp=null;console.log(e);ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors — reload the page.';return;}}
   setTimeout(ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
 

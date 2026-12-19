@@ -4,7 +4,6 @@
 // latched on steady red until the camera confirms "clear" 3 polls in a row
 // (or 120 s with no successful poll at all — dead-camera escape).
 #include <ESP8266WiFi.h>
-#include <ESP8266HTTPClient.h>
 #include <WiFiClient.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
@@ -39,6 +38,7 @@
 #define POLL_OK_MS       500UL
 #define POLL_MAX_MS     4000UL
 #define POLL_CONN_MS     400
+#define POLL_HDR_MS        500
 #define POLL_READ_MS     350
 #define POLL_TOTAL_MS    900
 #define RESP_MAX         512
@@ -69,6 +69,7 @@ uint8_t  accClearPolls = 0, ambClearPolls = 0;
 uint32_t lastOk = 0, lastPoll = 0, ambHoldUntil = 0, pollInterval = POLL_OK_MS;
 uint32_t accRedDwellUntil = 0;
 uint32_t lastCamOkAt = 0, ambWindowStart = 0, ambLastExit = 0;
+bool ambSurviveAcc = false;
 
 bool     rAmb = false, rAcc = false, rStl = false, rMute = false, rCam = true;
 String   rPlate = "----", rIp = "";
@@ -97,8 +98,8 @@ int8_t lastLight = -1; // 0=off 1=red 2=green
 void setLight(int8_t s) {
   if (s == lastLight) return;
   lastLight = s;
-  if (s == 1)      { relay(PIN_GRN, false); delay(2); relay(PIN_RED, true); }
-  else if (s == 2) { relay(PIN_RED, false); delay(2); relay(PIN_GRN, true); }
+  if (s == 1)      { relay(PIN_GRN, false); delay(10); relay(PIN_RED, true); // break-before-make (mechanical relay release ~10ms) }
+  else if (s == 2) { relay(PIN_RED, false); delay(10); relay(PIN_GRN, true); }
   else             { relay(PIN_RED, false); relay(PIN_GRN, false); }
 }
 
@@ -181,7 +182,7 @@ bool parseState(const char* p, int len) {
     rIp = String(p + st[4], (unsigned)(en[4] - st[4]));
   pendGreenMs = gMs; pendRedMs = rMs;
   if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
-  if (ambClearPolls >= 3) { ambBlocked = false; ambWindowStart = 0; }
+  if (ambClearPolls >= 3) ambBlocked = false;   // window reset is owned by the loop's 15s rule
   if (rCam) {
     lastCamOkAt = millis();
     if (rAcc) accClearPolls = 0; else if (accClearPolls < 250) accClearPolls++;
@@ -192,43 +193,58 @@ bool parseState(const char* p, int len) {
 }
 
 WiFiClient gClient;
-HTTPClient gHttp;
-char gUrl[128];
-char respBuf[RESP_MAX + 1];
+char gReq[192];
 
 bool pollController() {
   if (WiFi.status() != WL_CONNECTED) return false;
   int urlLen = snprintf(gUrl, sizeof(gUrl), "http://%s/api/s?l=%c&t=%d", CW_HOST, lightChar(), reportedSeconds(millis()));
   if (urlLen < 0 || urlLen >= (int)sizeof(gUrl)) { Serial.println("CW: poll URL truncated"); return false; }
   uint32_t t0 = millis();
-  gHttp.setTimeout(POLL_READ_MS);   // ESP8266 HTTPClient has no setConnectTimeout; stream timeout bounds reads
-  if (!gHttp.begin(gClient, gUrl)) { gHttp.end(); return false; }
-  gHttp.addHeader("X-Token", CW_CTL_TOKEN);
-  bool ok = false;
-  if (gHttp.GET() == 200 && millis() - t0 < POLL_TOTAL_MS) {
-    int total = gHttp.getSize();
-    Stream& stream = gHttp.getStream();
-    int got = 0;
-    uint32_t lastByteAt = millis();
-    while (millis() - t0 < POLL_TOTAL_MS) {
-      if (total > 0 && got >= total) break;
-      if (got >= RESP_MAX) { got = -1; break; }
-      int avail = stream.available();
-      if (avail > 0) {
-        int want = avail < 32 ? avail : 32;
-        if (total > 0 && want > total - got) want = total - got;
-        int rd = stream.readBytes(respBuf + got, want);
-        if (rd <= 0) break;
-        got += rd; lastByteAt = millis();
-      } else {
-        if (total <= 0 && got > 0 && millis() - lastByteAt > 120) break; // unknown length: quiet gap = end
-        delay(1);
-      }
-    }
-    if (got > 0 && (total <= 0 || got >= total)) ok = parseState(respBuf, got);
+  if (!gClient.connect(CW_HOST, 80, POLL_CONN_MS)) { gClient.stop(); return false; }
+  int pathLen = snprintf(gReq, sizeof(gReq),
+      "GET /api/s?l=%c&t=%d HTTP/1.1\r\nHost: %s\r\nX-Token: %s\r\nConnection: close\r\n\r\n",
+      lightChar(), reportedSeconds(millis()), CW_HOST, CW_CTL_TOKEN);
+  if (pathLen < 0 || pathLen >= (int)sizeof(gReq) || millis() - t0 > POLL_TOTAL_MS) { gClient.stop(); return false; }
+  gClient.write((const uint8_t*)gReq, pathLen);
+  // Headers, byte-sliced under the total deadline.
+  char hdr[256]; int hl = 0;
+  uint32_t hdrDeadline = t0 + POLL_HDR_MS;
+  while (millis() < hdrDeadline && hl < (int)sizeof(hdr) - 1) {
+    if (gClient.available() > 0) {
+      int c = gClient.read();
+      if (c < 0) break;
+      hdr[hl++] = (char)c;
+      if (hl >= 4 && memcmp(hdr + hl - 4, "\r\n\r\n", 4) == 0) break;
+    } else delay(1);
   }
-  gHttp.end();
-  return ok;
+  hdr[hl] = 0;
+  int status = 0;
+  sscanf(hdr, "HTTP/%*s %d", &status);
+  if (status != 200) { gClient.stop(); return false; }
+  int contentLen = -1;
+  const char* cl = strcasestr(hdr, "Content-Length:");
+  if (cl) contentLen = atoi(cl + 15);
+  // Body: content-length bounded, else until EOF, always deadline-bounded.
+  int got = 0;
+  while (millis() - t0 < POLL_TOTAL_MS) {
+    if (contentLen >= 0 && got >= contentLen) break;
+    if (got >= RESP_MAX) { got = -1; break; }
+    int avail = gClient.available();
+    if (avail > 0) {
+      int want = avail < 32 ? avail : 32;
+      if (contentLen >= 0 && want > contentLen - got) want = contentLen - got;
+      int rd = gClient.readBytes(respBuf + got, want);
+      if (rd <= 0) break;
+      got += rd;
+    } else {
+      if (!gClient.connected()) break;
+      delay(1);
+    }
+  }
+  gClient.stop();
+  if (got <= 0) return false;
+  if (contentLen >= 0 && got < contentLen) return false;
+  return parseState(respBuf, got);
 }
 
 void updateBuzzer(uint32_t now) {
@@ -332,7 +348,7 @@ void loop() {
   uint32_t now = millis();
 
   link = haveOk && (now - lastOk) < LINK_TIMEOUT;
-  if (!link) { rAmb = rAcc = rStl = false; }
+  if (!link) { rAmb = rAcc = rStl = false; rMute = false; }
   bool camLive = link && rCam;
 
   // Mode selection. Accident (latched) beats ambulance.
@@ -346,8 +362,12 @@ void loop() {
   else                                                          want = M_NORMAL;
 
   if (want != mode) {
+    if (mode == M_AMB && want == M_ACC) ambSurviveAcc = true;
     if (mode == M_AMB && want != M_AMB) ambLastExit = now;
-    if (want == M_AMB && mode != M_AMB && (!ambWindowStart || now - ambLastExit > 15000)) ambWindowStart = now;
+    if (want == M_AMB && mode != M_AMB) {
+      if (!ambWindowStart || (now - ambLastExit > 15000 && !ambSurviveAcc)) ambWindowStart = now;
+      ambSurviveAcc = false;
+    }
     if (mode == M_ACC && want == M_AMB) {           // never jump accident -> green directly
       want = M_NORMAL;
       accRedDwellUntil = now + 3000;
@@ -367,7 +387,7 @@ void loop() {
     case M_AMB:
       ph = PH_GRN;
       if (ambWindowStart && now - ambWindowStart > AMB_MAX_MS) {
-        ambBlocked = true;
+        ambBlocked = true; ambLastExit = now;
         mode = M_NORMAL; modeStart = now;
         gotoPhase(PH_RED); setLight(1);           // drive the pins in the same branch
       } else setLight(2);
