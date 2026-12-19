@@ -63,7 +63,8 @@ DEMO = r'''<script>
     c.closePath();
   }
 
-  function drawRoad(){
+  function drawRoad(ctx){
+    const g = ctx;
     g.fillStyle = GROUND; g.fillRect(0, 0, 640, 480);
     g.fillStyle = '#20242a';
     [[0,0,240,160],[400,0,240,160],[0,320,240,160],[400,320,240,160]].forEach(function(b){ g.fillRect(b[0], b[1], b[2], b[3]); });
@@ -93,7 +94,8 @@ DEMO = r'''<script>
     }
   }
 
-  function drawCar(c){
+  function drawCar(ctx, c){
+    const g = ctx;
     g.save();
     g.translate(c.axis === 'h' ? c.pos : c.lane, c.axis === 'h' ? c.lane : c.pos);
     if (c.axis === 'v') g.rotate(c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -196,10 +198,15 @@ DEMO = r'''<script>
   };
   console.info('[preview] worst car overlap over 4000 simulated steps:', window.__overlapCheck(4000));
 
-  function renderScene(){
+  let vgCtx = null, vgCache = null;
+  const roadLayer = document.createElement('canvas');
+  roadLayer.width = 640; roadLayer.height = 480;
+  drawRoad(roadLayer.getContext('2d'));
+  function renderScene(ctx){
+    const g = ctx;
     step();
-    drawRoad();
-    cars.forEach(drawCar);
+    g.drawImage(roadLayer, 0, 0);   // static road painted once, blitted per frame
+    cars.forEach(function(c){ drawCar(ctx, c); });
     const e = engine();
     // roadside signal, matching the dashboard state
     g.fillStyle = '#0d0f11'; rr(g, 20, 402, 22, 60, 6); g.fill();
@@ -211,15 +218,18 @@ DEMO = r'''<script>
     g.fillStyle = 'rgba(255,255,255,.78)';
     g.font = 'bold 13px Consolas,monospace';
     g.fillText('CAM 01  ' + new Date().toLocaleTimeString('en-GB'), 16, 30);
-    // vignette
-    const vg = g.createRadialGradient(320, 240, 190, 320, 240, 430);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.38)');
-    g.fillStyle = vg; g.fillRect(0, 0, 640, 480);
+    // vignette (gradient cached per context: it never changes)
+    if (vgCtx !== ctx){
+      vgCtx = ctx;
+      vgCache = ctx.createRadialGradient(320, 240, 190, 320, 240, 430);
+      vgCache.addColorStop(0, 'rgba(0,0,0,0)'); vgCache.addColorStop(1, 'rgba(0,0,0,.38)');
+    }
+    g.fillStyle = vgCache; g.fillRect(0, 0, 640, 480);
   }
 
   function jpgResponse(){
     return new Promise(function(res){
-      renderScene();
+      renderScene(g);
       sc.toBlob(function(b){
         res(new Response(b, { status: 200, headers: { 'Content-Type': 'image/jpeg' } }));
       }, 'image/jpeg', 0.85);
@@ -263,6 +273,38 @@ DEMO = r'''<script>
       return text('?');
     }
   };
+
+  // Direct 60 fps renderer: stop the JPEG fetch/encode loop (the next
+  // setTimeout frame() resolves to this no-op) and paint the scene straight
+  // onto the visible canvas with requestAnimationFrame. No blob encode, no
+  // bitmap decode, no AI/OCR work on new frames, so this is lighter than the
+  // old path while being smoother.
+  frame = function(){};
+  const live = document.getElementById('cv');
+  const lg = live.getContext('2d');
+  // Measure after a 180-frame warm-up so startup work does not skew the
+  // number, and report the renderer's own cost per frame next to the fps.
+  let frames = 0, fpsT0 = 0, framesInWindow = 0, renderMs = 0, fpsLogged = false;
+  function paint(){
+    const t0 = performance.now();
+    renderScene(lg);
+    renderMs += performance.now() - t0;
+    frames++;
+    const now = performance.now();
+    if (!fpsLogged){
+      if (frames === 180){ fpsT0 = now; framesInWindow = 0; renderMs = 0; }
+      else if (frames > 180){
+        framesInWindow++;
+        if (now - fpsT0 >= 1000){
+          fpsLogged = true;
+          console.info('[preview] live render fps (after warm-up):', Math.round(framesInWindow * 1000 / (now - fpsT0)),
+            '· render cost per frame:', (renderMs / framesInWindow).toFixed(2), 'ms');
+        }
+      }
+    }
+    requestAnimationFrame(paint);
+  }
+  requestAnimationFrame(paint);
 })();
 </script>
 '''
