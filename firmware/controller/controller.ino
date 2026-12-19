@@ -176,10 +176,16 @@ bool parseState(const char* p, int len) {
 
   // Commit.
   rAmb = fl[0]; rAcc = fl[1]; rStl = fl[2]; rMute = fl[3]; rCam = fl[4];
-  if ((int)rPlate.length() != en[3] - st[3] || memcmp(rPlate.c_str(), p + st[3], en[3] - st[3]) != 0)
-    rPlate = String(p + st[3], (unsigned)(en[3] - st[3]));
-  if ((int)rIp.length() != en[4] - st[4] || memcmp(rIp.c_str(), p + st[4], en[4] - st[4]) != 0)
-    rIp = String(p + st[4], (unsigned)(en[4] - st[4]));
+  // ESP8266 String has no (ptr,len) constructor — copy via a small stack buffer.
+  char tmp[32];
+  auto assignField = [&](String& dst, int s0, int e0) {
+    int tl = e0 - s0;
+    if (tl < 0 || tl >= (int)sizeof(tmp)) return;
+    if ((int)dst.length() == tl && memcmp(dst.c_str(), p + s0, tl) == 0) return;
+    memcpy(tmp, p + s0, tl); tmp[tl] = 0; dst = tmp;
+  };
+  assignField(rPlate, st[3], en[3]);
+  assignField(rIp, st[4], en[4]);
   pendGreenMs = gMs; pendRedMs = rMs;
   if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
   if (ambClearPolls >= 3) ambBlocked = false;   // window reset is owned by the loop's 15s rule
