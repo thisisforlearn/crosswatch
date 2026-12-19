@@ -38,8 +38,8 @@ DEMO = r'''<script>
   const GROUND = '#1b1e23', ROAD = '#2a2d33', MARK = '#e8e6df';
 
   const PHASE_MS = 12000, t0 = performance.now();
-  function engine(){
-    const el = performance.now() - t0;
+  function engine(at){
+    const el = (at === undefined ? performance.now() : at) - t0;
     const inPhase = el % (PHASE_MS * 2);
     const green = inPhase >= PHASE_MS;
     const left = Math.ceil((green ? PHASE_MS * 2 - inPhase : PHASE_MS - inPhase) / 1000);
@@ -47,10 +47,10 @@ DEMO = r'''<script>
   }
 
   const cars = [
-    { axis: 'h', dir:  1, lane: 196, pos: -80, v: 60, vmax: 130, color: '#eceae3' },
-    { axis: 'h', dir: -1, lane: 288, pos: 720, v: 70, vmax: 120, color: '#3a6ea5' },
-    { axis: 'v', dir:  1, lane: 276, pos: -70, v: 55, vmax: 110, color: '#9aa3ad' },
-    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 65, vmax: 120, color: '#c9cdd2' }
+    { axis: 'h', dir:  1, lane: 196, pos: -80, v: 90, vmax: 175, color: '#eceae3' },
+    { axis: 'h', dir: -1, lane: 288, pos: 720, v: 100, vmax: 165, color: '#3a6ea5' },
+    { axis: 'v', dir:  1, lane: 276, pos: -70, v: 85, vmax: 155, color: '#9aa3ad' },
+    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 95, vmax: 165, color: '#c9cdd2' }
   ];
 
   function rr(c, x, y, w, h, r){
@@ -127,18 +127,35 @@ DEMO = r'''<script>
   }
 
   let lastT = performance.now();
-  function step(){
-    const now = performance.now();
-    let dt = (now - lastT) / 1000; lastT = now;
+  const zone = { x0: 180, x1: 460, y0: 100, y1: 380 };
+  function inZone(c){
+    const x = c.axis === 'h' ? c.pos : c.lane;
+    const y = c.axis === 'h' ? c.lane : c.pos;
+    return x > zone.x0 && x < zone.x1 && y > zone.y0 && y < zone.y1;
+  }
+  function step(dtOverride, atOverride){
+    const now = atOverride === undefined ? performance.now() : atOverride;
+    let dt = dtOverride === undefined ? (now - lastT) / 1000 : dtOverride / 1000;
+    lastT = now;
     dt = Math.min(0.4, Math.max(0.01, dt));
-    const e = engine();
+    const e = engine(atOverride);
+    // Intersection mutex: one car (any axis) crosses at a time, so cars can never pass through each other.
+    let reserved = cars.some(inZone);
     for (const c of cars){
-      const stop = c.axis === 'h' ? (c.dir > 0 ? 204 : 436) : (c.dir > 0 ? 124 : 356);
+      const stop = c.axis === 'h' ? (c.dir > 0 ? 200 : 440) : (c.dir > 0 ? 120 : 360);
       const dist = (stop - c.pos) * c.dir;
-      const mustStop = !e.green && dist > 0 && dist < 110;
-      const target = mustStop ? Math.min(c.vmax, Math.max(0, dist * 1.5)) : c.vmax;
-      c.v += (target - c.v) * Math.min(1, dt * 3.2);
+      const approaching = dist > 0 && dist < 130;
+      const mustStop = approaching && (!e.green || reserved);
+      const target = mustStop ? Math.min(c.vmax, Math.max(0, dist * 2.2)) : c.vmax;
+      c.v += (target - c.v) * Math.min(1, dt * 4);
+      if (target === 0 && c.v < 2) c.v = 0;
       c.pos += c.v * dt * c.dir;
+      if (mustStop){
+        const after = (stop - c.pos) * c.dir;
+        if (after < 3){ c.pos = stop - 3 * c.dir; c.v = 0; }
+      } else if (dist <= 0 && dist > -70){
+        reserved = true;   // committed to crossing: hold the intersection
+      }
       if (c.axis === 'h'){
         if (c.dir > 0 && c.pos > 730) c.pos = -90;
         if (c.dir < 0 && c.pos < -90) c.pos = 730;
@@ -148,6 +165,36 @@ DEMO = r'''<script>
       }
     }
   }
+
+  function carBox(c){
+    const halfL = 40, halfW = 18;
+    const x = c.axis === 'h' ? c.pos : c.lane;
+    const y = c.axis === 'h' ? c.lane : c.pos;
+    return c.axis === 'h'
+      ? { x0: x - halfL, x1: x + halfL, y0: y - halfW, y1: y + halfW }
+      : { x0: x - halfW, x1: x + halfW, y0: y - halfL, y1: y + halfL };
+  }
+  // Preview self-check: simulate with a virtual clock and return the worst
+  // pairwise overlap ratio (0 = cars never touch). Run in the console:
+  //   __overlapCheck(4000)
+  window.__overlapCheck = function(n){
+    const savedT = lastT, savedPos = cars.map(function(c){ return c.pos; }), savedV = cars.map(function(c){ return c.v; });
+    let worst = 0, virtual = performance.now();
+    for (let i = 0; i < (n || 4000); i++){
+      virtual += 33;
+      step(33, virtual);
+      for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++){
+        const A = carBox(cars[a]), B = carBox(cars[b]);
+        const w = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0);
+        const h = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0);
+        if (w > 0 && h > 0) worst = Math.max(worst, (w * h) / Math.min((A.x1 - A.x0) * (A.y1 - A.y0), (B.x1 - B.x0) * (B.y1 - B.y0)));
+      }
+    }
+    cars.forEach(function(c, k){ c.pos = savedPos[k]; c.v = savedV[k]; });
+    lastT = savedT;
+    return worst;
+  };
+  console.info('[preview] worst car overlap over 4000 simulated steps:', window.__overlapCheck(4000));
 
   function renderScene(){
     step();
