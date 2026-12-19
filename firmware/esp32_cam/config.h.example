@@ -1,0 +1,12 @@
+#pragma once
+// CrossWatch ESP32-CAM configuration template.
+// Copy to config.h (git-ignored), set your own values, and make CW_CTL_TOKEN
+// identical to the controller's config.h. Never commit a filled config.h.
+#define CW_AP_SSID      "CrossWatch"
+#define CW_AP_PASS      "CHANGE_ME_AP_PASSWORD"
+#define CW_STA_SSID     ""
+#define CW_STA_PASS     ""
+#define CW_ADMIN_PIN    "CHANGE_ME_LONG_PIN"
+#define CW_CTL_TOKEN    "CHANGE_ME_SHARED_TOKEN"
+#define CW_NTP_TZ_SEC   19800
+#define CW_HOSTNAME     "crosswatch"

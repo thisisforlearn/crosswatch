@@ -1,0 +1,8 @@
+#pragma once
+// CrossWatch controller (ESP8266) configuration template.
+// Copy to config.h (git-ignored). CW_AP_* and CW_CTL_TOKEN must match the
+// ESP32-CAM config.h exactly. Never commit a filled config.h.
+#define CW_AP_SSID      "CrossWatch"
+#define CW_AP_PASS      "CHANGE_ME_AP_PASSWORD"
+#define CW_HOST         "192.168.4.1"
+#define CW_CTL_TOKEN    "CHANGE_ME_SHARED_TOKEN"
