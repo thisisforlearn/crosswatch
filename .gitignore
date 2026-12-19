@@ -5,7 +5,6 @@ firmware/controller/config.h
 # Generated / scratch
 tools/_check.js
 preview_current.html
-make_preview.py
 patch_esp32.py
 patch_page.py
 patch_*.py
