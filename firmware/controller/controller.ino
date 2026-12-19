@@ -212,7 +212,7 @@ bool pollController() {
   IPAddress serverIp;
   if (!WiFi.hostByName(CW_HOST, serverIp)) return false;
   gClient.setTimeout(POLL_CONN_MS);
-  if (!gClient.connect(serverIp, 80, POLL_CONN_MS)) { gClient.stop(); return false; }
+  if (!gClient.connect(serverIp, 80)) { gClient.stop(); return false; }   // timeout set via setTimeout() above (no 3-arg overload on ESP8266 core)
   int pathLen = snprintf(gReq, sizeof(gReq),
       "GET /api/s?l=%c&t=%d HTTP/1.1\r\nHost: %s\r\nX-Token: %s\r\nConnection: close\r\n\r\n",
       lightChar(), reportedSeconds(millis()), CW_HOST, CW_CTL_TOKEN);
