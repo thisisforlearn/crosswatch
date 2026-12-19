@@ -406,7 +406,11 @@ function render(s){
   $('bMute').setAttribute('aria-pressed',String(!!s.mute));
 
   const hasReg=!!(s.reg&&String(s.reg).trim()),hasPuc=!!(s.puc&&String(s.puc).trim());
-  const vio=!!s.vio&&(hasReg||hasPuc);
+  const maskFlags=f=>(f&1)|(hasReg?f&2:0)|(hasPuc?f&4:0);
+  const seenArr=Array.isArray(s.seen)?s.seen:[];
+  const vioRec=seenArr.find(p=>normP(p[0])===normP(s.vioPlate||''));
+  const vioFlags=vioRec?maskFlags(vioRec[1]):((hasReg||hasPuc)?1:0);
+  const vio=!!s.vio&&vioFlags!==0;
   $('banVio').classList.toggle('show',vio);
   if(vio){$('vioTxt').textContent=s.vioMsg+': '+s.vioPlate;
     if(s.vioId!==lastVio){lastVio=s.vioId;if(snd)[0,1].forEach(i=>setTimeout(()=>beep(380,.45),i*600))}}
@@ -414,8 +418,7 @@ function render(s){
   renderLists(s);
   renderLoc(s);
   if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;postRoll=CLIP_POST}
-  const maskFlags=f=>(f&1)|(hasReg?f&2:0)|(hasPuc?f&4:0);
-  const _sk=JSON.stringify(s.seen||[]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=(Array.isArray(s.seen)?s.seen:[]).map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
+  const _sk=JSON.stringify(s.seen||[]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=seenArr.map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
     return '<span class="'+(f&1?'s':(f&2?'u':(f&4?'n':'')))+'">'+esc(p[0])+(t.length?' - '+t.join(', '):' - ok')+'</span>'}).join('');}
   const _lk=JSON.stringify(s.ev||[]);if(_lk!==lastLogKey){lastLogKey=_lk;$('log').innerHTML=(Array.isArray(s.ev)?s.ev:[]).map(e=>'<div><b>'+esc(e[0])+'</b>'+esc(e[1])+'</div>').join('')||'<div class="hint">No events yet.</div>';}
   $('bCsv').disabled=!(Array.isArray(s.ev)&&s.ev.length);
@@ -474,7 +477,7 @@ async function frame(){
 
 
 $('bSnd').onclick=()=>{snd=!snd;if(!snd){sirenTimers.forEach(clearTimeout);sirenTimers=[]}$('bSnd').textContent='Browser alerts '+(snd?'on':'off');$('bSnd').setAttribute('aria-pressed',String(snd))};
-$('bUnlock').onclick=()=>{const v=($('inPin').value||'').trim();if(!v){toast('Enter the admin PIN');return}setPin(v);$('inPin').value='';toast('PIN saved');poll()};
+$('bUnlock').onclick=()=>{const v=($('inPin').value||'').trim();if(!v){toast('Enter the admin PIN');return}setPin(v);$('inPin').value='';toast('PIN set, checking…');poll()};
 $('inPin').addEventListener('keydown',e=>{if(e.key==='Enter')$('bUnlock').click()});
 $('bAckAi').onclick=()=>{clearTimeout(aiBanTo);$('banAi').classList.remove('show')};
 $('bTA').onclick=()=>act('/api/sim?type=accident','Test accident sent');
@@ -530,7 +533,8 @@ $('bSim').onclick=async()=>{
 const CLIP_N=36, CLIP_POST=10, CLIP_LOOPS=3;
 let ring=[],postRoll=0,clipFrames=null,clipRun=0,clipDecoded=null,clipEncChain=Promise.resolve();
 const encCv=document.createElement('canvas'),encCx=encCv.getContext('2d'),encPins=new Set();
-function stopClip(){
+function stopClip(id){
+  if(id!==undefined&&id!==clipRun)return;
   clipRun++;
   clearTimeout(timers.clip);delete timers.clip;
   releaseBmp(clipDecoded);clipDecoded=null;
@@ -551,8 +555,8 @@ function recordClip(){
     }catch(e){}
     if(blob){ring.push({blob,t});while(ring.length>CLIP_N+CLIP_POST)ring.shift();}
     encPins.delete(b);releaseBmp(b);
-    if(end&&blob){clipFrames=ring;ring=[];playClip();}
-  });
+    if(end){clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
+  }).catch(()=>{});
 }
 async function playClip(){
   if(!clipFrames||!clipFrames.length)return;
@@ -573,7 +577,7 @@ async function playClip(){
     const dt=k+1<f.length?Math.min(400,Math.max(60,f[k+1].t-fr.t)):900;
     k++;
     if(k>=f.length){k=0;loops++;}
-    if(loops>=CLIP_LOOPS){later('clip',stopClip,dt);return}
+    if(loops>=CLIP_LOOPS){later('clip',()=>stopClip(id),dt);return}
     later('clip',step,dt);
   };
   step();
@@ -681,6 +685,7 @@ function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
     lastAmbSent=t;
     admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;ambLastMiss=0;setTimeout(poll,150)}).catch(()=>{ambPending=false;lastAmbSent=0});
   }
+  // A4: never call /api/ambclear from the client; it would reset the server's corridor cap.
   if(ambActiveSent&&!ambHit){if(!ambLastMiss)ambLastMiss=t;if(t-ambLastMiss>=10000){ambActiveSent=false;ambLastMiss=0;ambVotes=[]}}
   else if(ambHit)ambLastMiss=0;
 }
@@ -792,14 +797,15 @@ async function preLoop(){
     let ov=0;const hit=new Set();
     for(let i=0;i<cur.length;i++)for(let j=i+1;j<cur.length;j++){
       const A=cur[i],B=cur[j];
-      if((A.ageSec||0)<1||(B.ageSec||0)<1||Math.max(A.moved,B.moved)<MOVE_PX)continue;
       const o=overlapMin(A.bbox,B.bbox);
       const iou=overlapFrac(A.bbox,B.bbox);
       const pkey=A.id<B.id?A.id+'-'+B.id:B.id+'-'+A.id;
       let ps=pairState.get(pkey);if(!ps){ps={o:0,until:0};pairState.set(pkey,ps)}
-      const relv=approachVel(A,B);
-      if(o>=OVERLAP&&ps.o<OVERLAP&&relv<-3&&iou<=0.6)ps.until=now+3000;
-      if(ps.until>now&&o>=OVERLAP*0.5&&iou<=0.6){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
+      if((A.ageSec||0)>=1&&(B.ageSec||0)>=1&&Math.max(A.moved,B.moved)>=MOVE_PX){
+        const relv=approachVel(A,B);
+        if(o>=OVERLAP&&ps.o<OVERLAP&&relv<-3&&iou<=0.6)ps.until=now+3000;
+        if(ps.until>now&&o>=OVERLAP*0.5&&iou<=0.6){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
+      }
       ps.o=o;
     }
     if(pairState.size>200){
@@ -943,8 +949,10 @@ try{const v=parseFloat(localStorage.getItem('join'));if(v>=0&&v<=8)JOINPX=v}catc
 $('join').value=JOINPX;$('jnVal').textContent=JOINPX;
 $('join').oninput=e=>{JOINPX=parseFloat(e.target.value);$('jnVal').textContent=JOINPX;try{localStorage.setItem('join',JOINPX)}catch(x){}};
 
+let joinTmp=null;
 function joinGaps(L,w,h,r){
-  const t=new Float32Array(L.length);
+  if(!joinTmp||joinTmp.length!==L.length)joinTmp=new Float32Array(L.length);
+  const t=joinTmp;
   for(let y=0;y<h;y++){const o=y*w;for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let xx=x+j;xx=xx<0?0:xx>=w?w-1:xx;const v=L[o+xx];if(v<m)m=v}t[o+x]=m}}
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let yy=y+j;yy=yy<0?0:yy>=h?h-1:yy;const v=t[yy*w+x];if(v<m)m=v}L[y*w+x]=m}
 }
@@ -1008,6 +1016,7 @@ async function ocrLoop(){
           const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
           if(base){
             const res=await runBusy('ocr',()=>worker.recognize(base),15000);
+            if(!ocrOn)return;
             ocrFailStreak=0;
             const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
             const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
@@ -1033,7 +1042,7 @@ async function ocrLoop(){
     console.log(e);
     if(e.message!=='busy'){ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;ocrEnabled=false;setOcrUi();const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors. Press "Turn reader on" to retry.';return}}
   }finally{if(ocrSnapBmp){const b=ocrSnapBmp;ocrSnapBmp=null;releaseBmp(b)}}
-  if(!document.hidden)later('ocr',ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
+  if(ocrOn&&!document.hidden)later('ocr',ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
 
 function pollTick(){poll();later('poll',pollTick,800)}
@@ -1046,7 +1055,7 @@ window.addEventListener('pagehide',e=>{
   clearTimers();stopClip();
   try{if(worker)worker.terminate()}catch(x){}
   worker=null;ocrOn=false;
-  const lb=lastBmp;lastBmp=null;ocrSnapBmp=null;aiSnapBmp=null;releaseBmp(lb);
+  const lb=lastBmp;lastBmp=null;ocrSnapBmp=null;aiSnapBmp=null;encPins.clear();releaseBmp(lb);
   ring=[];clipFrames=null;
 });
 setOcrUi();pollTick();frame();startAI();

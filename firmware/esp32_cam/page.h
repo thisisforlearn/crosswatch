@@ -39,7 +39,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,iframe:focus-visible{ou
 .btn.inv:hover{background:var(--red);color:var(--red-ink);border-color:var(--red)}
 .btn.ghost.inv{background:transparent;color:var(--paper-2);border-color:var(--paper-2)}
 .btn.ghost.inv:hover{background:var(--paper-2);color:var(--ink)}
-input[type=text]{font:inherit;background:var(--paper-2);color:var(--ink);border:var(--bw) solid var(--ink);padding:10px 12px;min-width:0}
+input[type=text],input[type=password]{font:inherit;background:var(--paper-2);color:var(--ink);border:var(--bw) solid var(--ink);padding:10px 12px;min-width:0}
 .mast{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--sp-5);flex-wrap:wrap;padding:var(--sp-5) var(--sp-5) var(--sp-4);border-bottom:var(--bw) solid var(--rule);max-width:1440px;margin:0 auto}
 .wordmark{font-size:28px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .sub{color:var(--muted);font-size:14px;margin-top:var(--sp-1)}
@@ -61,7 +61,7 @@ main{max-width:1440px;margin:0 auto;padding:0 var(--sp-5) var(--sp-7)}
 .col{display:grid;align-content:start}
 .col-a{border-right:var(--bw) solid var(--rule);padding-right:var(--sp-5)}
 .col-b{padding-left:var(--sp-5)}
-@media(max-width:960px){.col-a{border-right:0;padding-right:0}.col-b{padding-left:0}}
+@media(max-width:960px){.col-a{border-right:0;padding-right:0}.col-b{padding-left:0;order:-1}}
 .panel{padding:var(--sp-4) 0 var(--sp-5);border-bottom:var(--bw-thin) solid var(--rule-soft)}
 .panel:last-child{border-bottom:0}
 .panel h2{font-size:15px;font-weight:800;text-transform:none;border-top:0;margin-bottom:var(--sp-3)}
@@ -73,7 +73,7 @@ main{max-width:1440px;margin:0 auto;padding:0 var(--sp-5) var(--sp-7)}
 .lamp.g.on{background:var(--lamp-green)}
 .lamp.blink{animation:lampblink 1s steps(1) infinite}
 @keyframes lampblink{50%{background:var(--paper-2)}}
-.sigtxt{font-size:56px;font-weight:800;letter-spacing:-.04em;line-height:1.02;text-transform:uppercase}
+.sigtxt{font-size:clamp(28px,4vw,56px);font-weight:800;letter-spacing:-.04em;line-height:1.02;text-transform:uppercase;overflow-wrap:anywhere}
 .sigsub{color:var(--muted);font-size:13px;margin-top:var(--sp-1)}
 .hint{color:var(--muted);font-size:13px}
 canvas#cv{width:100%;height:auto;display:block;background:var(--ink);border:var(--bw) solid var(--ink)}
@@ -123,15 +123,18 @@ input[type=range]{accent-color:var(--ink);width:100%}
     <span id="ctl" class="pill">signal controller: ?</span>
     <span id="aiPill" class="pill">AI: loading</span>
     <span id="ocrPill" class="pill">OCR: loading</span>
-    <button id="bSnd" class="btn ghost" type="button">Sound on</button>
+    <input type="password" id="inPin" placeholder="Admin PIN" autocomplete="current-password" aria-label="Admin PIN" style="width:130px">
+    <button id="bUnlock" class="btn ghost" type="button">Unlock</button>
+    <button id="bSnd" class="btn ghost" type="button" aria-pressed="true">Browser alerts on</button>
   </div>
 </header>
 
 <main>
-  <section id="banAcc" class="ban ban-acc"><span id="accTxt"></span><span class="ban-actions"><img id="evi" alt="" width="96" height="64" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><button id="bDl" class="btn ghost inv" type="button">Download evidence</button><button id="bRes" class="btn inv" type="button">Mark resolved</button></span></section>
-  <section id="banStl" class="ban ban-stl"><span id="stlTxt"></span><button id="bAck" class="btn inv" type="button">Dismiss</button></section>
-  <section id="banVio" class="ban ban-vio"><span id="vioTxt"></span><button id="bAckV" class="btn ghost" type="button">Dismiss</button></section>
-  <section id="banAmb" class="ban ban-amb"><span>Ambulance detected: green corridor is open</span></section>
+  <section id="banAcc" class="ban ban-acc" role="alert"><span id="accTxt"></span><span class="ban-actions"><img id="evi" alt="No evidence photo yet" width="96" height="64" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><span id="eviSt" class="hint"></span><button id="bDl" class="btn ghost inv" type="button">Download evidence</button><button id="bRes" class="btn inv" type="button">Mark resolved</button></span></section>
+  <section id="banStl" class="ban ban-stl" role="alert"><span id="stlTxt"></span><button id="bAck" class="btn inv" type="button">Dismiss</button></section>
+  <section id="banVio" class="ban ban-vio" role="alert"><span id="vioTxt"></span><button id="bAckV" class="btn ghost" type="button">Dismiss</button></section>
+  <section id="banAmb" class="ban ban-amb" role="alert"><span>Ambulance detected: green corridor is open</span></section>
+  <section id="banAi" class="ban ban-acc" role="alert"><span id="aiBanTxt"></span><button id="bAckAi" class="btn inv" type="button">Dismiss</button></section>
 
   <div class="layout">
     <div class="col col-a">
@@ -141,7 +144,7 @@ input[type=range]{accent-color:var(--ink);width:100%}
         <div class="row">
           <button id="bTA" class="btn ghost" type="button">Test accident</button>
           <button id="bTM" class="btn ghost" type="button">Test ambulance</button>
-          <button id="bMute" class="btn ghost" type="button">Mute buzzer</button>
+          <button id="bMute" class="btn ghost" type="button" aria-pressed="false">Mute device buzzer</button>
         </div>
       </div>
       <div class="panel" id="clipP" style="display:none">
@@ -163,8 +166,8 @@ input[type=range]{accent-color:var(--ink);width:100%}
         <p class="hint" style="margin-top:8px">In Google Maps, right-click the spot and click the numbers to copy them. The map needs internet.</p>
       </div>
       <div class="panel">
-        <h2>Event log</h2>
-        <div class="row" style="margin:0 0 8px"><button id="bCsv" class="btn ghost" type="button">Export log (CSV)</button></div>
+        <h2>Recent events</h2>
+        <div class="row" style="margin:0 0 8px"><button id="bCsv" class="btn ghost" type="button" disabled>Export log (CSV)</button></div>
         <div id="log"><div class="hint">No events yet.</div></div>
       </div>
     </div>
@@ -198,7 +201,7 @@ input[type=range]{accent-color:var(--ink);width:100%}
       </div>
 
       <div class="panel">
-        <h2>Today</h2>
+        <h2>Totals</h2>
         <dl class="kv">
           <dt>Accidents</dt><dd id="sAcc">0</dd>
           <dt>Ambulance priority runs</dt><dd id="sAmb">0</dd>
@@ -215,7 +218,7 @@ input[type=range]{accent-color:var(--ink);width:100%}
         <h2>Number reader</h2>
         <p class="hint" id="ocrSt">Starting…</p>
         <div class="seen" id="seen"></div>
-        <div class="row"><button id="bZone" class="btn ghost" type="button">Set plate zone</button><button id="bZoneX" class="btn ghost" type="button">Clear zone</button></div>
+        <div class="row"><button id="bZone" class="btn ghost" type="button" aria-pressed="false">Set plate zone</button><button id="bZoneX" class="btn ghost" type="button">Clear zone</button><button id="bOcr" class="btn ghost" type="button" aria-pressed="true">Turn reader off</button></div>
         <label style="display:block;margin-top:8px">Join broken digits: <b id="jnVal">4</b><input type="range" id="join" min="0" max="8" step="1" value="4" aria-label="Join broken digits"></label>
         <p class="hint" id="zoneHint">Drag a box on the live picture where plates pass. The reader then enlarges and sharpens only that part, which helps with a blurry camera.</p>
         <div class="row"><input type="text" id="inT" inputmode="text" placeholder="Test plate, e.g. RJ14AB1234" style="flex:1"><button id="bSim" class="btn ghost" type="button">Simulate sighting</button></div>
@@ -223,7 +226,7 @@ input[type=range]{accent-color:var(--ink);width:100%}
     </div>
   </div>
 </main>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 
@@ -248,10 +251,13 @@ const TH_ACC=0.85, TH_AMB=0.85;
 const TM_WIN=6, TM_ACC=4, TM_AMB=3;
 
 const $=id=>document.getElementById(id);
-let pin=(function(){try{return sessionStorage.getItem('pin')}catch(e){return ''}})()||'',pinGen=0,inGDirty=false,inRDirty=false,S=null,lastAcc=-1,lastSeenKey='',lastLogKey='',lastStl=-1,lastVio=-1,lastLists='',lastLoc='',lastClipAcc=-1,lastBmp=null,snd=true,ac=null;
+let pin=(function(){try{return sessionStorage.getItem('pin')}catch(e){return ''}})()||'',pinGen=0,inGDirty=false,inRDirty=false,locNDirty=false,locCDirty=false,S=null,lastAcc=-1,lastSeenKey='',lastLogKey='',lastStl=-1,lastVio=-1,lastLists='',lastLoc='',lastClipAcc=-1,lastBmp=null,snd=true,ac=null;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let toastTo=null;
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastTo);toastTo=setTimeout(()=>t.classList.remove('show'),2200)}
+const timers={};
+function later(name,fn,ms){clearTimeout(timers[name]);timers[name]=setTimeout(()=>{delete timers[name];fn()},ms)}
+function clearTimers(){for(const k in timers){clearTimeout(timers[k]);delete timers[k]}}
 function beep(f,d){if(!snd)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=f;g.gain.value=.07;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
 let sirenTimers=[];function siren(){if(!snd)return;sirenTimers.forEach(clearTimeout);sirenTimers=[];for(let i=0;i<8;i++)sirenTimers.push(setTimeout(()=>beep(i%2?660:900,.22),i*280))}
 document.addEventListener('click',()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch(e){}});
@@ -286,26 +292,32 @@ function admin(path,canPrompt){
 const authHdr=()=>pin?{'X-Pin':pin}:{};
 let evidenceSeq=0,evidenceCtl=null,evidBusy=false,evidForId=-1;
 async function fetchEvidence(forId){
-  if(evidBusy&&forId!==undefined&&forId!==evidForId&&evidenceCtl)evidenceCtl.abort();
+  if(forId!==undefined&&forId===evidForId)return false;
   if(evidBusy)return false;
-  evidBusy=true;
+  evidBusy=true;if(forId!==undefined)evidForId=forId;
   const seq=++evidenceSeq;
-  if(evidenceCtl)evidenceCtl.abort();
   const ctl=new AbortController();evidenceCtl=ctl;
   const to=setTimeout(()=>ctl.abort(),6000);
+  const img=$('evi'),st=$('eviSt');
   try{
-    if(forId!==undefined&&forId!==evidForId){const old0=$('evi').src;if(old0&&old0.startsWith('blob:'))URL.revokeObjectURL(old0);$('evi').removeAttribute('src');}
+    img.alt='Evidence photo loading';if(st)st.textContent='loading…';
     const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-    if(!r.ok)return false;
+    if(!r.ok)throw new Error('http '+r.status);
     const blob=await r.blob();
     if(seq!==evidenceSeq)return false;
-    const old=$('evi').src;if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
     if(forId!==undefined&&forId!==lastAcc)return false;
-    $('evi').src=URL.createObjectURL(blob);if(forId!==undefined)evidForId=forId;return true;
-  }catch(e){return false}
-  finally{clearTimeout(to);if(evidenceCtl===ctl){evidenceCtl=null;evidBusy=false}}
+    if(!blob.size)throw new Error('empty');
+    const url=URL.createObjectURL(blob);
+    const old=img.src;
+    img.src=url;
+    img.alt='Evidence photo for accident '+(forId===undefined?'':forId);
+    if(st)st.textContent='';
+    if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
+    return true;
+  }catch(e){img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable';return false}
+  finally{clearTimeout(to);if(evidenceCtl===ctl)evidenceCtl=null;evidBusy=false}
 }
-const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast('Failed — check camera connection')});
+const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast(e.message&&e.message!=='request failed'?e.message:'Failed — check camera connection')});
 
 let stateOk=false,pollBusy=false;
 async function poll(){
@@ -332,7 +344,8 @@ function render(s){
   const acc=!!s.acc;
   $('banAcc').classList.toggle('show',acc);
   if(acc){
-    $('accTxt').textContent='Accident detected: '+s.accWhy+' ('+s.accAgo+' s ago)';
+    const accWhy=String(s.accWhy||'').replace(/^AI:\s*/i,'');
+    $('accTxt').textContent='Accident detected: '+accWhy+' ('+s.accAgo+' s ago)';
     if(s.accId!==lastAcc){lastAcc=s.accId;fetchEvidence(s.accId);siren();if(navigator.vibrate)navigator.vibrate([300,150,300,150,600])}
   }
   if(acc&&evidForId!==s.accId)fetchEvidence(s.accId);
@@ -356,9 +369,15 @@ function render(s){
 
   $('sAcc').textContent=s.nAcc;$('sAmb').textContent=s.nAmb;$('sStl').textContent=s.nStl;
   $('sFps').textContent=(s.fps||0).toFixed(1)+' fps';$('sIp').textContent=s.ip;
-  $('bMute').textContent=s.mute?'Unmute buzzer':'Mute buzzer';
+  $('bMute').textContent=s.mute?'Unmute device buzzer':'Mute device buzzer';
+  $('bMute').setAttribute('aria-pressed',String(!!s.mute));
 
-  const vio=!!s.vio;
+  const hasReg=!!(s.reg&&String(s.reg).trim()),hasPuc=!!(s.puc&&String(s.puc).trim());
+  const maskFlags=f=>(f&1)|(hasReg?f&2:0)|(hasPuc?f&4:0);
+  const seenArr=Array.isArray(s.seen)?s.seen:[];
+  const vioRec=seenArr.find(p=>normP(p[0])===normP(s.vioPlate||''));
+  const vioFlags=vioRec?maskFlags(vioRec[1]):((hasReg||hasPuc)?1:0);
+  const vio=!!s.vio&&vioFlags!==0;
   $('banVio').classList.toggle('show',vio);
   if(vio){$('vioTxt').textContent=s.vioMsg+': '+s.vioPlate;
     if(s.vioId!==lastVio){lastVio=s.vioId;if(snd)[0,1].forEach(i=>setTimeout(()=>beep(380,.45),i*600))}}
@@ -366,9 +385,11 @@ function render(s){
   renderLists(s);
   renderLoc(s);
   if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;postRoll=CLIP_POST}
-  const _sk=JSON.stringify(s.seen||[]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=(Array.isArray(s.seen)?s.seen:[]).map(p=>{const f=p[1],t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
+  const _sk=JSON.stringify(s.seen||[]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=seenArr.map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
     return '<span class="'+(f&1?'s':(f&2?'u':(f&4?'n':'')))+'">'+esc(p[0])+(t.length?' - '+t.join(', '):' - ok')+'</span>'}).join('');}
   const _lk=JSON.stringify(s.ev||[]);if(_lk!==lastLogKey){lastLogKey=_lk;$('log').innerHTML=(Array.isArray(s.ev)?s.ev:[]).map(e=>'<div><b>'+esc(e[0])+'</b>'+esc(e[1])+'</div>').join('')||'<div class="hint">No events yet.</div>';}
+  $('bCsv').disabled=!(Array.isArray(s.ev)&&s.ev.length);
+  startOCR();
 }
 
 
@@ -393,28 +414,39 @@ const fpos=e=>{const r=cv.getBoundingClientRect();return[Math.min(1,Math.max(0,(
 cv.addEventListener('pointerdown',e=>{if(!zoneMode)return;const p=fpos(e);drag=[p[0],p[1],0,0];drag.o=p;drag.id=e.pointerId;try{cv.setPointerCapture(e.pointerId)}catch(x){}e.preventDefault()});
 cv.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const p=fpos(e),o=drag.o;const did=drag.id;drag=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];drag.o=o;drag.id=did;draw()});
 cv.addEventListener('pointerup',e=>{
-  if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';
+  if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';$('bZone').setAttribute('aria-pressed','false');
   if(d[2]<.03||d[3]<.03){toast('Zone too small, drag a bigger box');draw();return}
   zone=[d[0],d[1],d[2],d[3]];try{localStorage.setItem('zone',JSON.stringify(zone))}catch(x){}
-  toast('Plate zone saved');draw();
+  toast('Plate zone saved');draw();startOCR();
 });
-const cancelDrag=e=>{if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';draw()};
+const cancelDrag=e=>{if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';$('bZone').setAttribute('aria-pressed','false');draw()};
 cv.addEventListener('pointercancel',cancelDrag);
 cv.addEventListener('lostpointercapture',cancelDrag);
-let camFrameId=0,ocrSnapBmp=null;
+let camFrameId=0,ocrSnapBmp=null,aiSnapBmp=null;
+function releaseBmp(b){
+  if(!b)return;
+  if(b===lastBmp||b===ocrSnapBmp||b===aiSnapBmp)return;
+  if(encPins.has(b))return;
+  if(ring.some(f=>f.b===b))return;
+  if(clipFrames&&clipFrames.some(f=>f.b===b))return;
+  try{b.close()}catch(e){}
+}
 async function frame(){
   if(!document.hidden&&stateOk){
     const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),2500);
     try{
       const r=await fetch('/capture?'+Date.now(),{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};const inRing=ring.some(f=>f.b===old);const inClip=clipFrames&&clipFrames.some(f=>f.b===old);if(old&&old!==lastBmp&&!inRing&&!inClip&&old!==ocrSnapBmp)old.close();draw();recordClip();}
+      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};releaseBmp(old);draw();recordClip();}
     }catch(e){}finally{clearTimeout(to)}
   }
-  setTimeout(frame,90);
+  if(!document.hidden)later('frame',frame,90);
 }
 
 
-$('bSnd').onclick=()=>{snd=!snd;if(!snd){sirenTimers.forEach(clearTimeout);sirenTimers=[]}$('bSnd').textContent=snd?'Sound on':'Sound off'};
+$('bSnd').onclick=()=>{snd=!snd;if(!snd){sirenTimers.forEach(clearTimeout);sirenTimers=[]}$('bSnd').textContent='Browser alerts '+(snd?'on':'off');$('bSnd').setAttribute('aria-pressed',String(snd))};
+$('bUnlock').onclick=()=>{const v=($('inPin').value||'').trim();if(!v){toast('Enter the admin PIN');return}setPin(v);$('inPin').value='';toast('PIN set, checking…');poll()};
+$('inPin').addEventListener('keydown',e=>{if(e.key==='Enter')$('bUnlock').click()});
+$('bAckAi').onclick=()=>{clearTimeout(aiBanTo);$('banAi').classList.remove('show')};
 $('bTA').onclick=()=>act('/api/sim?type=accident','Test accident sent');
 $('bTM').onclick=()=>act('/api/sim?type=ambulance','Test ambulance sent (15 s)');
 $('bRes').onclick=()=>act('/api/resolve?type=acc','Resolved');
@@ -422,12 +454,20 @@ $('bAck').onclick=()=>act('/api/resolve?type=stl','Dismissed');
 $('bMute').onclick=()=>act('/api/mute?v='+(S&&S.mute?0:1));
 $('inSetG').addEventListener('input',()=>inGDirty=true);$('inSetR').addEventListener('input',()=>inRDirty=true);
 $('bSet').onclick=()=>{if(!S||!S.set){toast('Wait for camera data first');return}const g=parseInt($('inSetG').value),r=parseInt($('inSetR').value);if(!(g>=3&&g<=120&&r>=3&&r<=120)){toast('Enter 3-120 seconds');return}act('/api/settings?g='+(g*1000)+'&r='+(r*1000)+'&acap='+S.set.acap,'Timings saved').then(t=>{if(t==='ok'){inGDirty=false;inRDirty=false}})};
-$('bLocClear').onclick=()=>act('/api/loc?clear=1','Location cleared').then(t=>{if(t==='ok'){$('inLocN').value='';$('inLocC').value=''}});
+$('bLocClear').onclick=()=>{
+  $('locMap').style.display='none';$('locLink').style.display='none';$('locName').textContent='Not set yet';lastLoc='none';
+  act('/api/loc?clear=1','Location cleared').then(t=>{if(t==='ok'){$('inLocN').value='';$('inLocC').value='';locNDirty=false;locCDirty=false}});
+};
 $('bDl').onclick=async()=>{const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);try{const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});if(!r.ok){toast('No evidence photo');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='crosswatch-evidence.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('Download failed')}finally{clearTimeout(to)}};
 $('bCsv').onclick=()=>{const rows=(S&&S.ev)?S.ev.slice().reverse().map(e=>'"'+String(e[0]).replace(/"/g,'""')+'","'+String(e[1]).replace(/"/g,'""')+'"').join('\n'):'';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['time,event\n'+rows],{type:'text/csv'}));a.download='crosswatch-log.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
 $('bAckV').onclick=()=>act('/api/resolve?type=vio','Dismissed');
-$('bZone').onclick=()=>{zoneMode=!zoneMode;cv.style.cursor=zoneMode?'crosshair':'';cv.style.touchAction=zoneMode?'none':'';$('bZone').textContent=zoneMode?'Drag on the picture...':'Set plate zone'};
+$('bZone').onclick=()=>{zoneMode=!zoneMode;cv.style.cursor=zoneMode?'crosshair':'';cv.style.touchAction=zoneMode?'none':'';$('bZone').textContent=zoneMode?'Drag on the picture...':'Set plate zone';$('bZone').setAttribute('aria-pressed',String(zoneMode))};
 $('bZoneX').onclick=()=>{zone=null;try{localStorage.removeItem('zone')}catch(e){}toast('Plate zone cleared');draw()};
+$('bOcr').onclick=()=>{
+  ocrEnabled=!ocrEnabled;
+  if(!ocrEnabled){ocrOn=false;setOcrUi();$('ocrSt').textContent='Number reader off.'}
+  else{setOcrUi();startOCR()}
+};
 const normP=v=>String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');
 const LISTS=[['stolen','Stolen vehicles','Add stolen: full plate','chip','No stolen vehicles listed yet.'],
              ['reg','Registered vehicles','Add registered: full plate','chip rg','Nobody is registered yet: every car will be flagged as unregistered.'],
@@ -453,55 +493,105 @@ $('lists').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id&&e.tar
 $('bSim').onclick=async()=>{
   const v=normP($('inT').value);
   if(v.length<4){toast('Enter a full plate');return}
-  try{await admin('/api/plate?n='+v,true);await admin('/api/plate?n='+v,true);toast('Sighting sent: '+v);setTimeout(poll,200)}catch(e){}
+  try{await admin('/api/plate?n='+v,true);await new Promise(r=>setTimeout(r,600));await admin('/api/plate?n='+v,true);toast('Sighting sent: '+v);setTimeout(poll,200)}catch(e){}
 };
 
 
-const CLIP_N=36, CLIP_POST=10;
-let ring=[],postRoll=0,clipFrames=null,clipRun=0;
-async function recordClip(){
-  ring.push({b:lastBmp,t:Date.now()});
-  while(ring.length>CLIP_N+CLIP_POST){const ev=ring.shift();if(ev.b!==lastBmp&&ev.b!==ocrSnapBmp&&!(clipFrames&&clipFrames.some(f=>f.b===ev.b)))try{ev.b.close()}catch(e){}}
-  if(postRoll>0&&--postRoll===0){
-    const oldClip=clipFrames;clipFrames=ring;ring=[];
-    if(oldClip)oldClip.forEach(f=>{if(f.b!==lastBmp&&!clipFrames.some(g=>g.b===f.b))try{f.b.close()}catch(e){}});
-    playClip();
-  }
+const CLIP_N=36, CLIP_POST=10, CLIP_LOOPS=3;
+let ring=[],postRoll=0,clipFrames=null,clipRun=0,clipDecoded=null,clipEncChain=Promise.resolve();
+const encCv=document.createElement('canvas'),encCx=encCv.getContext('2d'),encPins=new Set();
+function stopClip(id){
+  if(id!==undefined&&id!==clipRun)return;
+  clipRun++;
+  clearTimeout(timers.clip);delete timers.clip;
+  releaseBmp(clipDecoded);clipDecoded=null;
+  clipFrames=null;
+  const h=$('clipHint');if(h)h.textContent='Collision clip finished';
 }
-function playClip(){
+function recordClip(){
+  const b=lastBmp;if(!b)return;
+  const t=Date.now(),end=postRoll>0&&--postRoll===0;
+  encPins.add(b);
+  clipEncChain=clipEncChain.then(async()=>{
+    let blob=null;
+    try{
+      if(encCv.width!==b.width)encCv.width=b.width;
+      if(encCv.height!==b.height)encCv.height=b.height;
+      encCx.drawImage(b,0,0);
+      blob=await new Promise(res=>encCv.toBlob(res,'image/jpeg',.55));
+    }catch(e){}
+    if(blob){ring.push({blob,t});while(ring.length>CLIP_N+CLIP_POST)ring.shift();}
+    encPins.delete(b);releaseBmp(b);
+    if(end){clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
+  }).catch(()=>{});
+}
+async function playClip(){
+  if(!clipFrames||!clipFrames.length)return;
   const id=++clipRun,cc=$('clipCv'),g=cc.getContext('2d'),f=clipFrames;
-  $('clipP').style.display='block';cc.width=f[0].b.width;cc.height=f[0].b.height;
-  $('clipHint').textContent='Last collision: '+f.length+' pictures, looping';
-  let k=0;
-  (function next(){
+  $('clipP').style.display='block';
+  $('clipHint').textContent='Last collision: '+f.length+' pictures, playing';
+  let k=0,loops=0;
+  const step=async()=>{
     if(id!==clipRun)return;
-    if(document.hidden){setTimeout(next,500);return}
-    try{g.drawImage(f[k].b,0,0);}catch(e){}
-    const dt=k+1<f.length?Math.min(400,Math.max(60,f[k+1].t-f[k].t)):900;
-    k=(k+1)%f.length;setTimeout(next,dt);
-  })();
+    if(document.hidden||$('clipP').style.display==='none'){stopClip();return}
+    const fr=f[k];
+    try{
+      const bmp=await createImageBitmap(fr.blob);
+      if(id!==clipRun){releaseBmp(bmp);return}
+      releaseBmp(clipDecoded);clipDecoded=bmp;
+      cc.width=bmp.width;cc.height=bmp.height;g.drawImage(bmp,0,0);
+    }catch(e){}
+    const dt=k+1<f.length?Math.min(400,Math.max(60,f[k+1].t-fr.t)):900;
+    k++;
+    if(k>=f.length){k=0;loops++;}
+    if(loops>=CLIP_LOOPS){later('clip',()=>stopClip(id),dt);return}
+    later('clip',step,dt);
+  };
+  step();
 }
 
 
 function renderLoc(s){
   const L=s.loc,key=L?L.n+'|'+L.lat+'|'+L.lon:'none';
   if(key===lastLoc)return;lastLoc=key;
-  if(!L){$('locName').textContent='Not set yet';$('locMap').style.display='none';$('locLink').style.display='none';return}
+  if(!L){
+    $('locName').textContent='Not set yet';$('locMap').style.display='none';$('locLink').style.display='none';
+    if(!locNDirty&&document.activeElement!==$('inLocN'))$('inLocN').value='';
+    if(!locCDirty&&document.activeElement!==$('inLocC'))$('inLocC').value='';
+    return;
+  }
   $('locName').textContent=L.n||'Traffic light';
+  if(!locNDirty&&document.activeElement!==$('inLocN'))$('inLocN').value=L.n||'';
+  if(!locCDirty&&document.activeElement!==$('inLocC'))$('inLocC').value=(L.lat!==undefined&&L.lon!==undefined)?(L.lat+', '+L.lon):'';
   const dx=.004,dy=.0025,bb=[L.lon-dx,L.lat-dy,L.lon+dx,L.lat+dy].map(v=>v.toFixed(6)).join('%2C');
   $('locMap').src='https://www.openstreetmap.org/export/embed.html?bbox='+bb+'&layer=mapnik&marker='+encodeURIComponent(L.lat+','+L.lon);
   $('locMap').style.display='block';
   $('locLink').href='https://www.google.com/maps?q='+L.lat+','+L.lon;$('locLink').style.display='inline';
 }
+$('inLocN').addEventListener('input',()=>locNDirty=true);
+$('inLocC').addEventListener('input',()=>locCDirty=true);
 $('bLoc').onclick=()=>{
   const n=($('inLocN').value||'').trim(),c=($('inLocC').value||'').match(/-?\d+(\.\d+)?/g);
   if(!c||c.length<2){toast('Enter latitude and longitude');return}
   const lat=parseFloat(c[0]),lon=parseFloat(c[1]);
   if(Math.abs(lat)>90||Math.abs(lon)>180){toast('Those numbers are not a valid location');return}
-  act('/api/loc?name='+encodeURIComponent(n)+'&lat='+lat+'&lon='+lon,'Location saved');
+  act('/api/loc?name='+encodeURIComponent(n)+'&lat='+lat+'&lon='+lon,'Location saved').then(t=>{if(t==='ok'){locNDirty=false;locCDirty=false}});
 };
 
-const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('ai timeout')),ms))]);
+function withTimeout(p,ms){
+  let to;
+  const t=new Promise((_,rej)=>{to=setTimeout(()=>rej(new Error('ai timeout')),ms)});
+  return Promise.race([p,t]).finally(()=>clearTimeout(to));
+}
+const busy={};
+function runBusy(name,fn,ms){
+  if(busy[name])return Promise.reject(new Error('busy'));
+  busy[name]=true;
+  let p;
+  try{p=Promise.resolve().then(fn)}catch(e){busy[name]=false;return Promise.reject(e)}
+  p.then(()=>{busy[name]=false},()=>{busy[name]=false});
+  return withTimeout(p,ms);
+}
 const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');const to=setTimeout(()=>{s.remove();no(new Error('timeout'))},15000);s.src=src;s.onload=()=>{clearTimeout(to);ok()};s.onerror=()=>{clearTimeout(to);no(new Error('load'))};document.head.appendChild(s)});
 
 
@@ -514,23 +604,20 @@ function grayFrame(src){
   for(let i=0;i<d.length;i+=4){const v=d[i]*.299+d[i+1]*.587+d[i+2]*.114;d[i]=d[i+1]=d[i+2]=v}
   gg.putImageData(im,0,0);return gc;
 }
-const gf=document.createElement('canvas');
-const gfx=gf.getContext('2d',{willReadFrequently:true});
-function grayFull(src){
+const colorCv=document.createElement('canvas');colorCv.width=colorCv.height=224;
+const colorCx=colorCv.getContext('2d',{willReadFrequently:true});
+function colorFrame(src){
   const bmp=src||lastBmp;if(!bmp)return null;
-  if(gf.width!==bmp.width)gf.width=bmp.width;if(gf.height!==bmp.height)gf.height=bmp.height;gfx.drawImage(bmp,0,0);
-  const im=gfx.getImageData(0,0,gf.width,gf.height),d=im.data;
-  for(let i=0;i<d.length;i+=4){const v=d[i]*.299+d[i+1]*.587+d[i+2]*.114;d[i]=d[i+1]=d[i+2]=v}
-  gfx.putImageData(im,0,0);return gf;
+  colorCx.drawImage(bmp,0,0,224,224);return colorCv;
 }
 let detectCv=null;
-function grayDetect(g){
-  if(!g)return null;
+function colorDetect(src){
+  const bmp=src||lastBmp;if(!bmp)return null;
   if(!detectCv)detectCv=document.createElement('canvas');
-  const W=Math.min(512,g.width),H=Math.max(1,Math.round(g.height*W/g.width));
+  const W=Math.min(512,bmp.width),H=Math.max(1,Math.round(bmp.height*W/bmp.width));
   if(detectCv.width!==W)detectCv.width=W;
   if(detectCv.height!==H)detectCv.height=H;
-  const x=detectCv.getContext('2d',{willReadFrequently:true});x.drawImage(g,0,0,W,H);
+  const x=detectCv.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0,W,H);
   return detectCv;
 }
 function savePhoto(){
@@ -542,27 +629,32 @@ $('bSave').onclick=savePhoto;
 $('bBurst').onclick=()=>{for(let i=0;i<10;i++)setTimeout(savePhoto,i*400);toast('Saving 10 photos, 0.4 s apart')};
 
 
-let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],hAmb=[],accArmed=true,lastAmbSent=0,lastAmbClearSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,accPending=false,ambPending=false,ambClearPending=false,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
+let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],ambVotes=[],accArmed=true,lastAmbSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,ambLastMiss=0,accPending=false,ambPending=false,aiBanTo=null,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
 function aiMsg(t,state){$('aiSt').textContent=t;$('aiPill').textContent='AI: '+(state||'loading');$('aiPill').className='pill '+(state==='running'?'ok':(state==='error'?'bad':''))}
 function makeBars(names){$('aiBars').innerHTML=names.map((l,i)=>'<span class="n">'+esc(l)+'</span><span class="b"><i id="bar'+i+'"></i></span><span class="v" id="val'+i+'">0%</span>').join('')}
-function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.width=(f*100).toFixed(0)+'%';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
+function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.transform='scaleX('+f.toFixed(3)+')';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
 function push(a,v){a.push(v);if(a.length>cfg.win)a.shift()}
 
-function decide(accHit,accNow,accWhy,ambHit){
-  push(hAcc,accHit);push(hAmb,ambHit);
-  const nA=hAcc.filter(Boolean).length,nM=hAmb.filter(Boolean).length,t=Date.now();
+function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
+  push(hAcc,accHit);
+  const nA=hAcc.filter(Boolean).length,t=Date.now();
   if(nA>=cfg.acc&&accArmed&&!accPending){
     accPending=true;
+    const bt=$('banAi'),tx=$('aiBanTxt');
+    if(bt&&tx){tx.textContent='AI detected a collision'+(accWhy?': '+String(accWhy).replace(/^AI:\s*/i,''):'');bt.classList.add('show');clearTimeout(aiBanTo);aiBanTo=setTimeout(()=>bt.classList.remove('show'),15000)}
     admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accPending=false;accArmed=false;setTimeout(poll,150)}).catch(()=>{accPending=false});
   }
   if(nA===0&&!accNow)accArmed=true;
   if(ambHit)ambMissStreak=0;else ambMissStreak++;
-  if(nM>=cfg.amb&&t-lastAmbSent>1000&&!ambPending){
+  if(ambFreshHit){ambVotes=ambVotes.filter(v=>t-v<5000);ambVotes.push(t)}
+  if(ambVotes.length>=cfg.amb&&t-lastAmbSent>1000&&!ambPending){
     ambPending=true;
     lastAmbSent=t;
-    admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;setTimeout(poll,150)}).catch(()=>{ambPending=false;lastAmbSent=0});
+    admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;ambLastMiss=0;setTimeout(poll,150)}).catch(()=>{ambPending=false;lastAmbSent=0});
   }
-  if(ambActiveSent&&!ambClearPending&&!ambHit&&ambMissStreak>=6&&t-lastAmbClearSent>5000){ambClearPending=true;lastAmbClearSent=t;admin('/api/ambclear',false).then(()=>{ambClearPending=false;ambActiveSent=false}).catch(()=>{ambClearPending=false});}
+  // A4: never call /api/ambclear from the client; it would reset the server's corridor cap.
+  if(ambActiveSent&&!ambHit){if(!ambLastMiss)ambLastMiss=t;if(t-ambLastMiss>=10000){ambActiveSent=false;ambLastMiss=0;ambVotes=[]}}
+  else if(ambHit)ambLastMiss=0;
 }
 async function startAI(){
   let savedUrl='';try{savedUrl=localStorage.getItem('modelUrl')||''}catch(e){}
@@ -574,7 +666,7 @@ $('bLoadU').onclick=()=>{const u=$('inM').value.trim();if(!u){toast('Paste the m
 $('bPre').onclick=()=>{try{localStorage.removeItem('modelUrl')}catch(e){}location.reload()};
 
 
-let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0;const pairPrevDist=new Map();
+let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0,aiFails=0;const pairState=new Map();
 async function startPre(){
   aiMsg('Loading pre-trained AI (internet needed the first time)...');
   await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
@@ -584,7 +676,7 @@ async function startPre(){
   det=await cocoSsd.load({base:'mobilenet_v2'});
   mob=await mobilenet.load({version:2,alpha:1.0});
   makeBars(['Ambulance','Accident']);
-  aiMsg('Pre-trained AI watching the road (black and white).','running');
+  aiMsg('Pre-trained AI watching the road.','running');
   preLoop();
 }
 function overlapFrac(a,b){
@@ -647,75 +739,90 @@ function cropOf(src,b){
   cropCv.getContext('2d').drawImage(src,x,y,Math.max(8,w),Math.max(8,h),0,0,224,224);return cropCv;
 }
 const ambOf=r=>r.reduce((m,x)=>/ambulance/i.test(x.className)?Math.max(m,x.probability):m,0);
+const approachVel=(a,b)=>{
+  const dx=a.cx-b.cx,dy=a.cy-b.cy,d=Math.hypot(dx,dy)||1;
+  return ((a.vx-b.vx)*dx+(a.vy-b.vy)*dy)/d;
+};
 async function preLoop(){
-  if(document.hidden){setTimeout(preLoop,AI_MS);return}
+  if(document.hidden)return;
+  const snap=frameSnap;let delay=AI_MS;
   try{
-    const snap=frameSnap;
-    if(!snap||snap.fid===lastAiFid){setTimeout(preLoop,AI_MS);return}
+    if(!snap||snap.fid===lastAiFid)return;
     lastAiFid=snap.fid;
-    const g=grayFull(snap.bmp);
-    if(g){
-      const now=Date.now();
-      const dg=grayDetect(g);const sc=g.width/dg.width;
-      const raw=await withTimeout(det.detect(dg,20),8000);
-      updateTracks(raw.filter(d=>VEHICLES.test(d.class)&&d.score>=MIN_SCORE).map(d=>({class:d.class,score:d.score,bbox:[d.bbox[0]*sc,d.bbox[1]*sc,d.bbox[2]*sc,d.bbox[3]*sc]})));
-      const cur=tracks.filter(t=>t.matched);
-
-      
-      let ov=0;const hit=new Set();
-      for(let i=0;i<cur.length;i++)for(let j=i+1;j<cur.length;j++){
-        const A=cur[i],B=cur[j];
-        if((A.ageSec||0)<1||(B.ageSec||0)<1||Math.max(A.moved,B.moved)<MOVE_PX)continue;
-        const o=overlapMin(A.bbox,B.bbox);
-        const iou=overlapFrac(A.bbox,B.bbox);
-        const cdist=Math.hypot(A.cx-B.cx,A.cy-B.cy);
-        const pkey=A.id<B.id?A.id+'-'+B.id:B.id+'-'+A.id;
-        const prevD=pairPrevDist.get(pkey);pairPrevDist.set(pkey,cdist);
-        const closing=prevD!==undefined&&cdist<prevD;
-        if(o>=OVERLAP&&iou>0.08&&closing&&cdist<Math.min(A.bbox[2],B.bbox[2])*1.2){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
+    aiSnapBmp=snap.bmp;
+    const now=Date.now();
+    if(!busy.det){
+      const dcv=colorDetect(snap.bmp);
+      if(dcv){
+        const sc=snap.bmp.width/dcv.width;
+        const raw=await runBusy('det',()=>det.detect(dcv,20,MIN_SCORE),8000);
+        updateTracks(raw.filter(d=>VEHICLES.test(d.class)&&d.score>=MIN_SCORE).map(d=>({class:d.class,score:d.score,bbox:[d.bbox[0]*sc,d.bbox[1]*sc,d.bbox[2]*sc,d.bbox[3]*sc]})));
       }
-      if(pairPrevDist.size>200){
-        const alive=new Set(tracks.map(t=>t.id));
-        for(const kk of [...pairPrevDist.keys()]){const parts=kk.split('-');if(!alive.has(+parts[0])||!alive.has(+parts[1]))pairPrevDist.delete(kk)}
-        if(pairPrevDist.size>200)pairPrevDist.clear();
-      }
-      
-      let flip=0;
-      for(const t of cur){
-        const r=t.bbox[2]/t.bbox[3];
-        if(t.r0===undefined)t.r0=r;
-        else if((t.ageSec||0)<1.2)t.r0+=.3*(r-t.r0);
-        else if(Math.abs(r/t.r0-1)>FLIP_RATIO&&t.speed<10)t.flipCnt++;
-        else t.flipCnt=Math.max(0,t.flipCnt-1);
-        if(t.flipCnt>=FLIP_NEED)hit.add(t.id);
-        if(t.flipCnt>flip)flip=t.flipCnt;
-      }
-      const evid=Math.max(ov/OVERLAP,flip/FLIP_NEED);
-      const why=flip>=FLIP_NEED&&ov<OVERLAP?'AI: vehicle overturned':'AI: vehicles collided';
-
-      
-      ambIter++;let ambS=ambIter%2===0?ambOf(await withTimeout(mob.classify(g,5),8000)):0;
-      cur.forEach(t=>{if(now-(t.ambAt||0)>3000)t.amb=0;else t.amb=(t.amb||0)*0.5});
-      if(cur.length){
-        try{
-          for(let k2=0;k2<Math.min(3,cur.length);k2++){
-            const t=cur[(ambCursor+k2)%cur.length];
-            t.ambAt=now;t.amb=ambOf(await withTimeout(mob.classify(cropOf(g,t.bbox),5),8000));
-          }
-        }catch(e){console.log(e)}
-        finally{ambCursor=(ambCursor+3)%cur.length}
-      }
-      for(const t of cur)if(t.amb>ambS)ambS=t.amb;
-
-      sendDemand();
-      overlay=cur.map(t=>({b:t.bbox,id:t.id,cls:t.cls,hit:hit.has(t.id),amb:t.amb>=AMB_TH}));
-      setBar(0,ambS/AMB_TH>1?1:ambS/AMB_TH*.85,ambS>=AMB_TH);
-      setBar(1,evid>1?1:evid*.85,evid>=1);
-      $('aiSt').textContent='Pre-trained AI watching. Vehicles seen: '+cur.length+'.';
-      decide(evid>=1,evid>.3,why,ambS>=AMB_TH);
     }
-  }catch(e){console.log(e)}
-  setTimeout(preLoop,AI_MS);
+    const cur=tracks.filter(t=>t.matched);
+
+    let ov=0;const hit=new Set();
+    for(let i=0;i<cur.length;i++)for(let j=i+1;j<cur.length;j++){
+      const A=cur[i],B=cur[j];
+      const o=overlapMin(A.bbox,B.bbox);
+      const iou=overlapFrac(A.bbox,B.bbox);
+      const pkey=A.id<B.id?A.id+'-'+B.id:B.id+'-'+A.id;
+      let ps=pairState.get(pkey);if(!ps){ps={o:0,until:0};pairState.set(pkey,ps)}
+      if((A.ageSec||0)>=1&&(B.ageSec||0)>=1&&Math.max(A.moved,B.moved)>=MOVE_PX){
+        const relv=approachVel(A,B);
+        if(o>=OVERLAP&&ps.o<OVERLAP&&relv<-3&&iou<=0.6)ps.until=now+3000;
+        if(ps.until>now&&o>=OVERLAP*0.5&&iou<=0.6){hit.add(A.id);hit.add(B.id);if(o>ov)ov=o}
+      }
+      ps.o=o;
+    }
+    if(pairState.size>200){
+      const alive=new Set(tracks.map(t=>t.id));
+      for(const [kk,ps] of pairState){const parts=kk.split('-');if(!alive.has(+parts[0])||!alive.has(+parts[1])||ps.until<now-5000)pairState.delete(kk)}
+      if(pairState.size>200)pairState.clear();
+    }
+
+    let flip=0;
+    for(const t of cur){
+      const r=t.bbox[2]/t.bbox[3];
+      if(t.r0===undefined)t.r0=r;
+      else if((t.ageSec||0)<1.2)t.r0+=.3*(r-t.r0);
+      else if(Math.abs(r/t.r0-1)>FLIP_RATIO&&t.speed<10)t.flipCnt++;
+      else t.flipCnt=Math.max(0,t.flipCnt-1);
+      if(t.flipCnt>=FLIP_NEED)hit.add(t.id);
+      if(t.flipCnt>flip)flip=t.flipCnt;
+    }
+    const evid=Math.max(ov/OVERLAP,flip/FLIP_NEED);
+    const why=flip>=FLIP_NEED&&ov<OVERLAP?'AI: vehicle overturned':'AI: vehicles collided';
+
+    ambIter++;let ambS=0,ambFresh=0;
+    if(ambIter%2===0&&!busy.mob){
+      try{ambFresh=ambOf(await runBusy('mob',()=>mob.classify(colorFrame(snap.bmp)),8000))}catch(e){if(e.message!=='busy')console.log(e)}
+    }
+    cur.forEach(t=>{if(now-(t.ambAt||0)>3000)t.amb=0;else t.amb=(t.amb||0)*0.5});
+    if(cur.length&&!busy.mob){
+      let done=0;
+      for(let k2=0;k2<Math.min(3,cur.length);k2++){
+        const t=cur[(ambCursor+k2)%cur.length];
+        try{
+          const p=ambOf(await runBusy('mob',()=>mob.classify(cropOf(snap.bmp,t.bbox)),8000));
+          t.ambAt=now;t.amb=p;done++;if(p>ambFresh)ambFresh=p;
+        }catch(e){if(e.message!=='busy')console.log(e)}
+      }
+      ambCursor=(ambCursor+done)%cur.length;
+    }
+    for(const t of cur)if(t.amb>ambS)ambS=t.amb;
+
+    sendDemand();
+    overlay=cur.map(t=>({b:t.bbox,id:t.id,cls:t.cls,hit:hit.has(t.id),amb:t.amb>=AMB_TH}));
+    setBar(0,ambS/AMB_TH>1?1:ambS/AMB_TH*.85,ambS>=AMB_TH);
+    setBar(1,evid>1?1:evid*.85,evid>=1);
+    $('aiSt').textContent='Pre-trained AI watching. Vehicles seen: '+cur.length+'.';
+    decide(evid>=1,evid>.3,why,ambS>=AMB_TH,ambFresh>=AMB_TH);
+    if(aiFails){aiFails=0;const p=$('aiPill');p.textContent='AI: running';p.className='pill ok'}
+  }catch(e){
+    console.log(e);
+    if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
+  }finally{aiSnapBmp=null;if(snap)releaseBmp(snap.bmp);if(!document.hidden)later('pre',preLoop,delay)}
 }
 
 
@@ -728,145 +835,196 @@ async function loadTM(src){
   const b=src.endsWith('/')?src:src+'/';
   tm=await tmImage.load(b+'model.json',b+'metadata.json');
   labels=tm.getClassLabels();
-  iAcc=labels.findIndex(l=>/accident|crash|collision/i.test(l));
-  iAmb=labels.findIndex(l=>/ambulance/i.test(l));
+  const negLabel=/^no\b|\bnot\b|\bnormal\b|\bclear\b|\bsafe\b/i;
+  const pickLabel=re=>{
+    const ids=labels.map((l,i)=>i).filter(i=>!negLabel.test(labels[i])&&re.test(labels[i]));
+    ids.sort((a,b)=>labels[a].replace(re,'').length-labels[b].replace(re,'').length);
+    return ids.length?ids[0]:-1;
+  };
+  iAcc=pickLabel(/accident|crash|collision/i);
+  iAmb=pickLabel(/ambulance/i);
   makeBars(labels);
   if(iAcc<0&&iAmb<0){aiMsg('Model loaded, but no class is named "accident" or "ambulance". Rename the classes in Teachable Machine.','error');return}
-  aiMsg('Your model is watching the road (black and white).','running');
+  aiMsg('Your model is watching the road.','running');
   tmLoop();
 }
 async function tmLoop(){
-  if(document.hidden){setTimeout(tmLoop,AI_MS);return}
+  if(document.hidden)return;
+  const snap=frameSnap;let delay=AI_MS;
   try{
-    const snap=frameSnap;
-    if(!snap||snap.fid===lastTmFid){setTimeout(tmLoop,AI_MS);return}
+    if(!snap||snap.fid===lastTmFid)return;
     lastTmFid=snap.fid;
-    const c=grayFrame(snap.bmp);
-    if(c){
-      const pr=(await withTimeout(tm.predict(c),8000)).map(x=>x.probability);
+    aiSnapBmp=snap.bmp;
+    if(!busy.tm){
+      const c=colorFrame(snap.bmp);
+      const pr=(await runBusy('tm',()=>tm.predict(c),8000)).map(x=>x.probability);
       pr.forEach((v,i)=>setBar(i,v,(i===iAcc&&v>=TH_ACC)||(i===iAmb&&v>=TH_AMB)));
       const a=iAcc>=0?pr[iAcc]:0,m=iAmb>=0?pr[iAmb]:0;
-      decide(a>=TH_ACC,a>=0.3,'AI: '+(iAcc>=0?labels[iAcc]:'accident')+' '+Math.round(a*100)+'%',m>=TH_AMB);
+      decide(a>=TH_ACC,a>=0.3,'AI: '+(iAcc>=0?labels[iAcc]:'accident')+' '+Math.round(a*100)+'%',m>=TH_AMB,m>=TH_AMB);
     }
-  }catch(e){console.log(e)}
-  setTimeout(tmLoop,AI_MS);
+    if(aiFails){aiFails=0;const p=$('aiPill');p.textContent='AI: running';p.className='pill ok'}
+  }catch(e){
+    console.log(e);
+    if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
+  }finally{aiSnapBmp=null;if(snap)releaseBmp(snap.bmp);if(!document.hidden)later('tm',tmLoop,delay)}
 }
 
 
-let ocrOn=false,worker=null,seenTs={};
+let ocrOn=false,ocrEnabled=true,ocrStarting=false,worker=null,seenTs={},ocrReadIds=new Set(),ocrRectIdx=0,ocrFailStreak=0,ocrSent=0,ocrFailed=0,ocrLast='';
 
+const PLATE_RE=/^(?:[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})$/;
 function findPlates(text){
   const out=new Set();
-  const add=v=>{const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');if(/^[A-Z]{1,3}\d{1,3}[A-Z]{0,3}\d{2,5}$/.test(n))out.add(n)};
+  const add=v=>{const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');if(n.length>=6&&n.length<=11&&PLATE_RE.test(n))out.add(n)};
   for(const line of String(text).split('\n')){
     const toks=line.toUpperCase().match(/[A-Z0-9]+/g)||[];
-    for(let i=0;i<toks.length;i++){let joined='';for(let j=i;j<Math.min(toks.length,i+5);j++){joined+=toks[j];if(joined.length>13)break;add(joined)}}
+    for(let i=0;i<toks.length;i++){let joined='';for(let j=i;j<Math.min(toks.length,i+5);j++){joined+=toks[j];if(joined.length>11)break;add(joined)}}
     add(line);
   }
   const sorted=[...out].sort((a,b)=>b.length-a.length);const kept=[];
   for(const c of sorted){if(!kept.some(k=>k.includes(c)))kept.push(c)}
   return kept;
 }
+function setOcrUi(){
+  const op=$('ocrPill');if(op){op.textContent=ocrOn?'OCR: running':(ocrEnabled?'OCR: idle':'OCR: off');op.className='pill '+(ocrOn?'ok':(ocrEnabled?'':'bad'))}
+  const b=$('bOcr');if(b){b.textContent=ocrEnabled?'Turn reader off':'Turn reader on';b.setAttribute('aria-pressed',String(ocrEnabled))}
+}
+function ocrStatus(note){
+  const st=$('ocrSt');if(!st)return;
+  st.textContent=(note?note+' · ':'')+'sent '+ocrSent+' · failed '+ocrFailed+(ocrLast?' · last '+ocrLast:'');
+}
 async function startOCR(){
+  if(!ocrEnabled||ocrOn||ocrStarting)return;
+  if(!zone&&!overlay.length)return;
+  ocrStarting=true;
   try{
     $('ocrSt').textContent='Loading number reader (internet needed the first time)...';
     if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-    worker=await Tesseract.createWorker('eng');
-    await worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',tessedit_pageseg_mode:'11'});
-    ocrOn=true;const op=$('ocrPill');if(op){op.textContent='OCR: running';op.className='pill ok'}$('ocrSt').textContent='Reading full number plates. Keep this tab open.';ocrLoop();
-  }catch(err){const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Could not start the number reader (no internet?). Use "Simulate sighting" instead.'}
+    if(!worker)worker=await Tesseract.createWorker('eng');
+    await worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',tessedit_pageseg_mode:'7'});
+    ocrOn=true;setOcrUi();
+    $('ocrSt').textContent='Reading number plates. Keep this tab open.';
+    ocrLoop();
+  }catch(err){
+    ocrEnabled=false;setOcrUi();
+    const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}
+    $('ocrSt').textContent='Could not start the number reader (no internet?). Use "Simulate sighting" instead.';
+  }finally{ocrStarting=false}
 }
 let JOINPX=4;
 try{const v=parseFloat(localStorage.getItem('join'));if(v>=0&&v<=8)JOINPX=v}catch(e){}
 $('join').value=JOINPX;$('jnVal').textContent=JOINPX;
 $('join').oninput=e=>{JOINPX=parseFloat(e.target.value);$('jnVal').textContent=JOINPX;try{localStorage.setItem('join',JOINPX)}catch(x){}};
 
+let joinTmp=null;
 function joinGaps(L,w,h,r){
-  const t=new Float32Array(L.length);
+  if(!joinTmp||joinTmp.length!==L.length)joinTmp=new Float32Array(L.length);
+  const t=joinTmp;
   for(let y=0;y<h;y++){const o=y*w;for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let xx=x+j;xx=xx<0?0:xx>=w?w-1:xx;const v=L[o+xx];if(v<m)m=v}t[o+x]=m}}
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=9;for(let j=-r;j<=r;j++){let yy=y+j;yy=yy<0?0:yy>=h?h-1:yy;const v=t[yy*w+x];if(v<m)m=v}L[y*w+x]=m}
 }
-let prepCv=null,invCv=null;
+let prepCv=null,prepL=null,prepN=0;
 function prep(sx,sy,sw,sh,target,srcBmp){
-  let k=Math.min(6,Math.max(1,target/Math.max(sw,sh)));
-  if(sw*sh*k*k>2500000)k=Math.sqrt(2500000/(sw*sh));
-  if(!prepCv)prepCv=document.createElement('canvas');const c=prepCv;c.width=Math.round(sw*k);c.height=Math.round(sh*k);
-  const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(srcBmp||lastBmp,sx,sy,sw,sh,0,0,c.width,c.height);
+  const bmp=srcBmp||lastBmp;if(!bmp)return null;
+  let k=Math.min(6,Math.max(1,target/Math.max(sw,sh)),600/sw,200/sh);
+  if(!(k>0))k=Math.min(1,600/sw,200/sh);
+  if(sw*sh*k*k>120000)k=Math.sqrt(120000/(sw*sh));
+  if(!prepCv)prepCv=document.createElement('canvas');const c=prepCv;c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));
+  const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);
   const im=g.getImageData(0,0,c.width,c.height),d=im.data,w=c.width,h=c.height,n=w*h;
-  let L=new Float32Array(n),mn=255,mx=0;
+  if(!prepL||prepN!==n){prepL=new Float32Array(n);prepN=n}
+  const L=prepL;let mn=255,mx=0;
   for(let i=0;i<n;i++){const v=d[4*i]*.3+d[4*i+1]*.59+d[4*i+2]*.11;L[i]=v;if(v<mn)mn=v;if(v>mx)mx=v}
   const rng=Math.max(40,mx-mn);
-  for(let i=0;i<n;i++)L[i]=(L[i]-mn)/rng*.98+.01;             
+  for(let i=0;i<n;i++)L[i]=(L[i]-mn)/rng*.98+.01;
   if(JOINPX>0){const r=Math.min(14,Math.round(JOINPX*k/2));if(r>=1)joinGaps(L,w,h,r)}
   let lo=1e9,hi=-1e9;for(let i=0;i<n;i++){if(L[i]<lo)lo=L[i];if(L[i]>hi)hi=L[i]}
   const r2=Math.max(.05,hi-lo);
   for(let i=0;i<n;i++){let v=(L[i]-lo)/r2*255;v=v<128?v*.8:255-(255-v)*.8;d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=255}
   g.putImageData(im,0,0);return c;
 }
-function invertCanvas(c){
-  if(!invCv)invCv=document.createElement('canvas');const o=invCv;o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.drawImage(c,0,0);
-  const im=g.getImageData(0,0,o.width,o.height),d=im.data;
-  for(let i=0;i<d.length;i+=4){d[i]=d[i+1]=d[i+2]=255-d[i]}
-  g.putImageData(im,0,0);return o;
-}
 function ocrRects(W,H){
-  if(W===undefined){W=lastBmp.width;H=lastBmp.height}
+  if(W===undefined){if(!lastBmp)return [];W=lastBmp.width;H=lastBmp.height}
   const r=[];
-  if(zone)return [[zone[0]*W,zone[1]*H,zone[2]*W,zone[3]*H,1100]];     
-  for(const o of overlay.slice(0,4)){
-    const px=o.b[2]*.2,py=o.b[3]*.2,x=Math.max(0,o.b[0]-px),y=Math.max(0,o.b[1]-py);
-    r.push([x,y,Math.min(W-x,o.b[2]+2*px),Math.min(H-y,o.b[3]+2*py),700]);
+  if(zone){
+    const w=zone[2]*W,h=zone[3]*H,ar=w/Math.max(1,h);
+    if(w>=8&&h>=8&&ar>=1&&ar<=10)r.push([zone[0]*W,zone[1]*H,w,h,1100,'zone']);
+    return r;
   }
-  if(!r.length){
-    const th=H*.55;
-    for(const fy of [0,1])r.push([0,fy*(H-th),W,th,1200]);
+  for(const o of overlay){
+    if(r.length>=4)break;
+    if(ocrReadIds.has(o.id))continue;
+    const px=o.b[2]*.2,py=o.b[3]*.2,x=Math.max(0,o.b[0]-px),y=Math.max(0,o.b[1]-py);
+    const w=Math.min(W-x,o.b[2]+2*px),h=Math.min(H-y,o.b[3]+2*py),ar=w/Math.max(1,h);
+    if(w<24||h<10||ar<1.2||ar>8)continue;
+    r.push([x,y,w,h,700,o.id]);
   }
   return r;
 }
-let reads=[],psm='11';
-function trusted(n,frameId){
-  const t=Date.now();reads.push({n,t,f:frameId});
-  while(reads.length&&t-reads[0].t>15000)reads.shift();
-  const frames=new Set(reads.filter(r=>r.n===n).map(r=>r.f));
-  return frames.size>=READ_VOTES;
+const READ_WIN=8, CONF_TOL=20;
+let reads=[];
+function trusted(n,frameId,conf){
+  reads.push({n,f:frameId,c:conf});
+  if(reads.length>400)reads=reads.slice(-200);
+  const recent=reads.filter(r=>r.f>frameId-READ_WIN&&r.n===n&&Math.abs(r.c-conf)<=CONF_TOL);
+  return new Set(recent.map(r=>r.f)).size>=READ_VOTES;
 }
-let ocrFrame=0,ocrFailStreak=0;
 async function ocrLoop(){
   if(!ocrOn)return;
   try{
     const snap=frameSnap;
     if(snap&&snap.fid!==lastOcrFid&&!document.hidden){
       lastOcrFid=snap.fid;ocrSnapBmp=snap.bmp;
-      const want=zone?'7':'11';
-      if(want!==psm){await worker.setParameters({tessedit_pageseg_mode:want});psm=want}
       const fid=snap.fid;
-      const candidates=new Set();
-      for(const r of ocrRects(snap.bmp.width,snap.bmp.height)){
-        if(!ocrOn)break;
-        if(r[2]<8||r[3]<8)continue;
-        let found=[];
-        const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
-        for(const inv of [false,true]){
-          const c=inv?invertCanvas(base):base;
-          const res=await withTimeout(worker.recognize(c),15000);
-          const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
-          const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
-          found=findPlates(hasWords?words:res.data.text);
-          if(found.length)break;
+      const rects=ocrRects(snap.bmp.width,snap.bmp.height);
+      if(rects.length){
+        const r=rects[ocrRectIdx++%rects.length];
+        if(r[2]>=8&&r[3]>=8&&!busy.ocr){
+          const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
+          if(base){
+            const res=await runBusy('ocr',()=>worker.recognize(base),15000);
+            if(!ocrOn)return;
+            ocrFailStreak=0;
+            const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
+            const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
+            const conf=hasWords?res.data.words.reduce((a,w)=>a+(w.confidence||0),0)/Math.max(1,res.data.words.length):(res.data.confidence||0);
+            const found=findPlates(hasWords?words:res.data.text);
+            if(found.length&&r[5]!=='zone')ocrReadIds.add(r[5]);
+            const alive=new Set(tracks.map(t=>t.id));
+            for(const id of ocrReadIds)if(!alive.has(id))ocrReadIds.delete(id);
+            for(const n of found){
+              const t=Date.now();
+              if(!trusted(n,fid,conf))continue;
+              if(seenTs[n]&&t-seenTs[n]<=10000)continue;
+              seenTs[n]=t;
+              try{await admin('/api/plate?n='+encodeURIComponent(n),false);ocrSent++;ocrLast=n;ocrStatus('Plate reported')}
+              catch(e){ocrFailed++;ocrStatus(e.message==='nopin'||e.message==='pin'?'PIN needed':'Send failed')}
+            }
+          }
         }
-        for(const n of found)candidates.add(n);
       }
-      for(const n of candidates){
-        const t=Date.now();
-        if(!trusted(n,fid))continue;
-        if(!seenTs[n]||t-seenTs[n]>10000){seenTs[n]=t;admin('/api/plate?n='+encodeURIComponent(n),false).catch(()=>{})}
-      }
+      const tv=Date.now();for(const k in seenTs)if(tv-seenTs[k]>300000)delete seenTs[k];
     }
-  ocrSnapBmp=null;ocrFailStreak=0;
-  }catch(e){ocrSnapBmp=null;console.log(e);ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors — reload the page.';return;}}
-  setTimeout(ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
+  }catch(e){
+    console.log(e);
+    if(e.message!=='busy'){ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;ocrEnabled=false;setOcrUi();const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors. Press "Turn reader on" to retry.';return}}
+  }finally{if(ocrSnapBmp){const b=ocrSnapBmp;ocrSnapBmp=null;releaseBmp(b)}}
+  if(ocrOn&&!document.hidden)later('ocr',ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
 
-setInterval(poll,800);poll();frame();startAI();startOCR();   
+function pollTick(){poll();later('poll',pollTick,800)}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){clearTimers();stopClip();sirenTimers.forEach(clearTimeout);sirenTimers=[]}
+  else{pollTick();frame();if(det)preLoop();if(tm)tmLoop();if(ocrOn)ocrLoop();startOCR()}
+});
+window.addEventListener('pagehide',e=>{
+  if(e.persisted)return;
+  clearTimers();stopClip();
+  try{if(worker)worker.terminate()}catch(x){}
+  worker=null;ocrOn=false;
+  const lb=lastBmp;lastBmp=null;ocrSnapBmp=null;aiSnapBmp=null;encPins.clear();releaseBmp(lb);
+  ring=[];clipFrames=null;
+});
+setOcrUi();pollTick();frame();startAI();
 </script></body></html>
 )rawliteral";
