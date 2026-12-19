@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="CrossWatch UI style samples gallery. Fourteen small dashboard mockups in different visual directions to choose from.">
+<title>CrossWatch UI style samples</title>
+<style>
+/* Hallmark gallery shell: neutral presentation only. Each sample carries its own declared theme variables below. */
+:root{--ss1--bg:#14171b;--ss1--panel:#1d2126;--ss1--ink:#e8e6df;--ss1--mut:#9aa1ab;--ss1--acc:#f5b82e;--ss1--red:#ff5a4d;--ss1--grn:#37c978;--ss1--line:#343b44;--ss1--lampoff:#2b3138;--ss2--bg:#ece7dd;--ss2--panel:#f7f3ea;--ss2--ink:#26302b;--ss2--mut:#7a8178;--ss2--acc:#e4572e;--ss2--red:#d93a2b;--ss2--grn:#2e9e62;--ss2--line:#d8d0bf;--ss2--lampoff:#ddd6c4;--ss3--bg:#171310;--ss3--panel:#211b17;--ss3--ink:#f0e9df;--ss3--mut:#a89a8c;--ss3--acc:#ff7a1a;--ss3--red:#ff5348;--ss3--grn:#3ecf8e;--ss3--line:#3a322b;--ss3--lampoff:#33291f;--ss4--bg:#17457e;--ss4--panel:#1d5296;--ss4--ink:#eaf2ff;--ss4--mut:#a9c6ee;--ss4--acc:#ffd23e;--ss4--red:#ff7a66;--ss4--grn:#5eead4;--ss4--line:#7fb0e6;--ss4--lampoff:#123a6d;--ss5--bg:#031007;--ss5--panel:#06180d;--ss5--ink:#7dff9a;--ss5--mut:#3f9e5f;--ss5--acc:#b6ff5e;--ss5--red:#ff5a5a;--ss5--grn:#7dff9a;--ss5--line:#14532d;--ss5--lampoff:#0a2b16;--ss6--bg:#0b3d2e;--ss6--panel:#0e4d3a;--ss6--ink:#ffffff;--ss6--mut:#bfe3d4;--ss6--acc:#ffd23e;--ss6--red:#ff4444;--ss6--grn:#39ff88;--ss6--line:#ffd23e;--ss6--lampoff:#08301f;--ss7--bg:#f4f4f0;--ss7--panel:#ffffff;--ss7--ink:#111111;--ss7--mut:#666666;--ss7--acc:#e30613;--ss7--red:#e30613;--ss7--grn:#009a44;--ss7--line:#111111;--ss7--lampoff:#dddddd;--ss8--bg:#f2efe6;--ss8--panel:#faf8f1;--ss8--ink:#1a1a1a;--ss8--mut:#6b675c;--ss8--acc:#1a1a1a;--ss8--red:#a31414;--ss8--grn:#1d5c38;--ss8--line:#1a1a1a;--ss8--lampoff:#d8d2c2;--ss9--bg:#ffffff;--ss9--panel:#ffffff;--ss9--ink:#000000;--ss9--mut:#444444;--ss9--acc:#0000ee;--ss9--red:#ff0000;--ss9--grn:#008000;--ss9--line:#000000;--ss9--lampoff:#cccccc;--ss10--bg:#070d1f;--ss10--panel:#0d1830;--ss10--ink:#dbe7ff;--ss10--mut:#7d92bd;--ss10--acc:#ffb454;--ss10--red:#ff5a6e;--ss10--grn:#2ee6a8;--ss10--line:#1e3358;--ss10--lampoff:#16263f;--ss11--bg:#eef4f7;--ss11--panel:#ffffff;--ss11--ink:#17303f;--ss11--mut:#6d8797;--ss11--acc:#0aa5c2;--ss11--red:#e5484d;--ss11--grn:#12a150;--ss11--line:#d3e2ea;--ss11--lampoff:#dbe7ee;--ss12--bg:#12082e;--ss12--panel:#1d0f45;--ss12--ink:#fff7c0;--ss12--mut:#b8a6ff;--ss12--acc:#ffdf3d;--ss12--red:#ff3d71;--ss12--grn:#3dff8e;--ss12--line:#ff3d71;--ss12--lampoff:#2a1660;--ss13--bg:#e8e2d4;--ss13--panel:#f2ecdf;--ss13--ink:#1c1a17;--ss13--mut:#7c7668;--ss13--acc:#d94f1e;--ss13--red:#c1272d;--ss13--grn:#1e7a46;--ss13--line:#1c1a17;--ss13--lampoff:#cfc7b2;--ss14--bg:#eef1ee;--ss14--panel:#ffffff;--ss14--ink:#1f2a24;--ss14--mut:#71806f;--ss14--acc:#2f7d4f;--ss14--red:#d64541;--ss14--grn:#2f7d4f;--ss14--line:#cfd8cf;--ss14--lampoff:#dde5dd;--s4grid:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px);--ground:#101216;--alertink:#fdfdf8;--shellacc:#f2b63d;--numink:#101216;--card:#171a1f;--edge:#2b3038;--paint:#e8eaed;--mut:#9aa3ad;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html,body{overflow-x:clip}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--paint);font:15px/1.45 var(--font)}
+header{max-width:1440px;margin:0 auto;padding:26px 20px 6px}
+h1{font-size:26px;margin:0 0 6px;text-wrap:balance}
+h1 em{font-style:normal;color:var(--shellacc)}
+p.lede{color:var(--mut);max-width:760px;margin:0}
+main{max-width:1440px;margin:0 auto;padding:18px 20px 30px;display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.samplecard{background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:10px}
+.samplecard h2{font-size:14px;margin:8px 2px 2px;color:var(--paint)}
+.samplecard p{font-size:12.5px;color:var(--mut);margin:0 2px 6px}
+.num{display:inline-block;background:var(--paint);color:var(--numink);font-weight:800;border-radius:6px;padding:1px 8px;margin-right:8px}
+/* shared mini dashboard (all colour/font/radius come from the sample theme block) */
+.mini{background:var(--bg);color:var(--ink);border:var(--bw,1px) solid var(--line);border-radius:var(--rad);padding:10px;font-family:var(--font);box-shadow:var(--shadow,none)}
+.mini-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mini-logo{font-weight:800;font-size:13px}
+.mini-logoaccent{color:var(--acc)}
+.mini-pill{font-size:10px;border:1px solid var(--grn);color:var(--grn);border-radius:99px;padding:1px 8px}
+.mini-alert{margin-top:8px;background:var(--red);color:var(--alertink);font-weight:800;font-size:12px;border-radius:var(--rad);padding:6px 9px;text-align:center}
+.mini-cam{margin-top:8px;height:86px;border:var(--bw,1px) solid var(--line);border-radius:var(--rad);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--panel)}
+.mini-cam b{font-size:13px}
+.mini-cam span{font-size:10.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.mini-row{display:flex;gap:10px;margin-top:8px;align-items:stretch}
+.mini-sig{flex:1;border:var(--bw,1px) solid var(--line);border-radius:var(--rad);background:var(--panel);display:flex;align-items:center;gap:10px;padding:8px 10px}
+.minilamp{width:20px;height:20px;border-radius:50%;background:var(--lampoff)}
+.minilamp.r{background:var(--red)}
+.mini-sig b{font-size:17px}
+.mini-sig small{display:block;color:var(--mut);font-size:10px;font-weight:400}
+.mini-stats{flex:1;border:var(--bw,1px) solid var(--line);border-radius:var(--rad);background:var(--panel);padding:8px 10px;font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+.mini-stats b{color:var(--ink)}
+.mini-btns{display:flex;gap:8px;margin-top:8px}
+.mini-btns button{flex:1;font:inherit;font-size:11.5px;font-weight:700;border-radius:var(--rad);padding:7px 4px;border:var(--bw,1px) solid var(--line);background:var(--acc);color:var(--bg);cursor:pointer}
+.mini-btns button.alt{background:transparent;color:var(--ink)}
+button:focus-visible{outline:2px solid var(--paint);outline-offset:2px}
+/* sample themes: 1 console, 2 coral, 3 rim are the Hallmark dealt three; the rest are directions in the same spirit */
+.s1{--bg:var(--ss1--bg);--panel:var(--ss1--panel);--ink:var(--ss1--ink);--mut:var(--ss1--mut);--acc:var(--ss1--acc);--red:var(--ss1--red);--grn:var(--ss1--grn);--line:var(--ss1--line);--lampoff:var(--ss1--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:6px;--bw:1px}
+.s2{--bg:var(--ss2--bg);--panel:var(--ss2--panel);--ink:var(--ss2--ink);--mut:var(--ss2--mut);--acc:var(--ss2--acc);--red:var(--ss2--red);--grn:var(--ss2--grn);--line:var(--ss2--line);--lampoff:var(--ss2--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:12px;--bw:1px}
+.s3{--bg:var(--ss3--bg);--panel:var(--ss3--panel);--ink:var(--ss3--ink);--mut:var(--ss3--mut);--acc:var(--ss3--acc);--red:var(--ss3--red);--grn:var(--ss3--grn);--line:var(--ss3--line);--lampoff:var(--ss3--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:2px;--bw:1px}
+.s4{--bg:var(--ss4--bg);--panel:var(--ss4--panel);--ink:var(--ss4--ink);--mut:var(--ss4--mut);--acc:var(--ss4--acc);--red:var(--ss4--red);--grn:var(--ss4--grn);--line:var(--ss4--line);--lampoff:var(--ss4--lampoff);--font:ui-monospace,"Cascadia Mono",Consolas,monospace;--rad:0;--bw:1px;background-image:var(--s4grid);background-size:22px 22px}
+.s5{--bg:var(--ss5--bg);--panel:var(--ss5--panel);--ink:var(--ss5--ink);--mut:var(--ss5--mut);--acc:var(--ss5--acc);--red:var(--ss5--red);--grn:var(--ss5--grn);--line:var(--ss5--line);--lampoff:var(--ss5--lampoff);--font:ui-monospace,"Cascadia Mono",Consolas,monospace;--rad:0;--bw:1px}
+.s6{--bg:var(--ss6--bg);--panel:var(--ss6--panel);--ink:var(--ss6--ink);--mut:var(--ss6--mut);--acc:var(--ss6--acc);--red:var(--ss6--red);--grn:var(--ss6--grn);--line:var(--ss6--line);--lampoff:var(--ss6--lampoff);--font:"Arial Narrow",Arial,sans-serif;--rad:6px;--bw:2px}
+.s7{--bg:var(--ss7--bg);--panel:var(--ss7--panel);--ink:var(--ss7--ink);--mut:var(--ss7--mut);--acc:var(--ss7--acc);--red:var(--ss7--red);--grn:var(--ss7--grn);--line:var(--ss7--line);--lampoff:var(--ss7--lampoff);--font:Helvetica,Arial,sans-serif;--rad:0;--bw:2px}
+.s8{--bg:var(--ss8--bg);--panel:var(--ss8--panel);--ink:var(--ss8--ink);--mut:var(--ss8--mut);--acc:var(--ss8--acc);--red:var(--ss8--red);--grn:var(--ss8--grn);--line:var(--ss8--line);--lampoff:var(--ss8--lampoff);--font:Georgia,"Times New Roman",serif;--rad:0;--bw:1px}
+.s9{--bg:var(--ss9--bg);--panel:var(--ss9--panel);--ink:var(--ss9--ink);--mut:var(--ss9--mut);--acc:var(--ss9--acc);--red:var(--ss9--red);--grn:var(--ss9--grn);--line:var(--ss9--line);--lampoff:var(--ss9--lampoff);--font:Arial,sans-serif;--rad:0;--bw:3px;--shadow:var(--ss9--shadow)}
+.s10{--bg:var(--ss10--bg);--panel:var(--ss10--panel);--ink:var(--ss10--ink);--mut:var(--ss10--mut);--acc:var(--ss10--acc);--red:var(--ss10--red);--grn:var(--ss10--grn);--line:var(--ss10--line);--lampoff:var(--ss10--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:12px;--bw:1px}
+.s11{--bg:var(--ss11--bg);--panel:var(--ss11--panel);--ink:var(--ss11--ink);--mut:var(--ss11--mut);--acc:var(--ss11--acc);--red:var(--ss11--red);--grn:var(--ss11--grn);--line:var(--ss11--line);--lampoff:var(--ss11--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:14px;--bw:1px}
+.s12{--bg:var(--ss12--bg);--panel:var(--ss12--panel);--ink:var(--ss12--ink);--mut:var(--ss12--mut);--acc:var(--ss12--acc);--red:var(--ss12--red);--grn:var(--ss12--grn);--line:var(--ss12--line);--lampoff:var(--ss12--lampoff);--font:ui-monospace,"Cascadia Mono",Consolas,monospace;--rad:0;--bw:2px;--shadow:var(--ss12--shadow)}
+.s13{--bg:var(--ss13--bg);--panel:var(--ss13--panel);--ink:var(--ss13--ink);--mut:var(--ss13--mut);--acc:var(--ss13--acc);--red:var(--ss13--red);--grn:var(--ss13--grn);--line:var(--ss13--line);--lampoff:var(--ss13--lampoff);--font:"Segoe UI",system-ui,sans-serif;--rad:0;--bw:2px}
+.s14{--bg:var(--ss14--bg);--panel:var(--ss14--panel);--ink:var(--ss14--ink);--mut:var(--ss14--mut);--acc:var(--ss14--acc);--red:var(--ss14--red);--grn:var(--ss14--grn);--line:var(--ss14--line);--lampoff:var(--ss14--lampoff);--font:Georgia,serif;--rad:8px;--bw:1px}
+footer{max-width:1440px;margin:0 auto;padding:0 20px 28px;color:var(--mut);font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<header>
+  <h1>CrossWatch UI style samples</h1>
+  <p class="lede">Fourteen small samples, same dashboard contents in every one (header, alert, camera, signal, stats, buttons) so only the style changes. Reply with a number, or a mix like "3 layout with 7 colours". Samples 1 to 3 are the three directions dealt by the Hallmark skill for this dashboard; the shipped page will be built properly in the winner, keeping every existing endpoint and control.</p>
+</header>
+<main id="gallery"></main>
+<footer>CrossWatch style samples, mock data only. Author Vaibhav.</footer>
+<script>
+const styles=[
+ ["s1","Console","Graphite panels, amber accents, measured mono numbers. The dealt monitoring pick."],
+ ["s2","Coral","Warm daylight paper, coral accent, soft stationery feel. The dealt light-dashboard pick."],
+ ["s3","Rim","Warm black, square hairlines, orange signal colour. The dealt warm-dark pick."],
+ ["s4","Blueprint","Engineering drawing blue, white grid lines, pencil-yellow highlights."],
+ ["s5","Terminal","Green phosphor on black, all mono, zero rounding. Control-room retro."],
+ ["s6","Wayfind","Highway gantry signage: deep green, sign yellow, bold condensed type."],
+ ["s7","Grid","Swiss international: white, black, one red. Rules and type do all the work."],
+ ["s8","Newsprint","Newspaper serif on cream paper, hairline rules, restrained colour."],
+ ["s9","Brutal","Raw borders, hard shadows, primary blue buttons, nothing rounded."],
+ ["s10","Midnight","Deep navy night ops, amber instruments, soft corners."],
+ ["s11","Lumen","Clinical light blue-grey, white cards, calm and airy."],
+ ["s12","Arcade","Playful violet and neon, hard pixel shadows. Demo-floor energy."],
+ ["s13","Werkstatt","Bauhaus workshop: cream stock, black rules, vermilion accent."],
+ ["s14","Vantage","Quiet map-room serif on pale green-grey paper."],
+];
+const tpl=n=>'<div class="mini '+styles[n][0]+'">'
+ +'<div class="mini-head"><span class="mini-logo">CROSS<span class="mini-logoaccent">WATCH</span></span><span class="mini-pill">link ok</span></div>'
+ +'<div class="mini-alert">Accident hold, red lane</div>'
+ +'<div class="mini-cam"><b>Live camera</b><span>9.8 fps, 6 vehicles, 2 waiting</span></div>'
+ +'<div class="mini-row"><div class="mini-sig"><span class="minilamp r"></span><span class="minilamp"></span><span><b>RED</b><small>15 s left, auto cycle</small></span></div>'
+ +'<div class="mini-stats">Accidents <b>2</b><br>Ambulance <b>5</b><br>Stolen <b>1</b></div></div>'
+ +'<div class="mini-btns"><button type="button">Resolve</button><button type="button" class="alt">Test ambulance</button></div>'
+ +'</div>';
+const g=document.getElementById('gallery');
+styles.forEach((st,i)=>{
+  const card=document.createElement('article');
+  card.className='samplecard';
+  card.innerHTML=tpl(i)+'<h2><span class="num">'+(i+1)+'</span>'+st[1]+'</h2><p>'+st[2]+'</p>';
+  g.appendChild(card);
+});
+</script>
+</body></html>

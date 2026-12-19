@@ -5,150 +5,221 @@
 const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="CrossWatch traffic junction dashboard: live camera, signal state, accident and ambulance alerts, plate watch.">
 <title>CrossWatch</title>
 <style>
-:root{--road:#101317;--panel:#171b21;--edge:#2b323c;--paint:#f3eee0;--mut:#8d97a6;--amber:#f5b82e;--red:#ff4d4d;--green:#2fd37c;--cyan:#4cc9ff;--violet:#b78cff}
+/* Hallmark · v2.0.0 · Grid (by request) · genre: modern-minimal · scope: app · theme: Grid · redesign: full */
+/* Critique: the old dashboard spread equal-weight dark cards; Grid makes the signal state and alerts the loudest thing on white paper, with black rules doing the grouping. */
+/* waive 24b: dense operator dashboard keeps its compact 4/8/12 rhythm · waive 29: none used */
+:root{
+  --paper:#f6f6f3; --paper-2:#ffffff; --ink:#121212; --ink-2:#2e2e2c;
+  --muted:#63635e; --rule:#121212; --rule-soft:#d6d6cf;
+  --red:#d4071a; --red-ink:#ffffff; --green:#0a6b38;
+  --lamp-off:#3a3a37; --lamp-green:#1fbf6b;
+  --font:"Helvetica Neue",Helvetica,Arial,sans-serif;
+  --mono:"Cascadia Mono",Consolas,monospace;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px; --sp-7:48px;
+  --bw:2px; --bw-thin:1px;
+}
+html{overflow-x:clip}
+body{overflow-x:clip;margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--font)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--road);color:var(--paint);font:15px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
-button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:8px 13px;background:var(--amber);color:#1a1405;font-weight:600}
-button.ghost{background:transparent;color:var(--paint);border:1px solid var(--edge)}
-button.bad{background:var(--red);color:#fff}
-button:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-input[type=text]{font:inherit;background:#0d1014;color:var(--paint);border:1px solid var(--edge);border-radius:8px;padding:8px 10px;min-width:0}
-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;border-bottom:3px dashed var(--edge)}
-.brand{display:flex;gap:14px;align-items:center}
-.gantry{display:flex;gap:5px;background:#000;padding:7px 8px;border-radius:10px}
-.gantry i{width:13px;height:13px;border-radius:50%;display:block}
-.gantry .r{background:var(--red)}.gantry .y{background:var(--amber)}.gantry .g{background:var(--green)}
-h1{font-size:21px;margin:0;font-weight:700;letter-spacing:.2px}
-.sub{margin:0;color:var(--mut);font-size:13px}
-.hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.pill{padding:4px 11px;border-radius:99px;font-size:13px;border:1px solid var(--edge);color:var(--mut)}
-.pill.ok{color:var(--green);border-color:#1d5a3b}.pill.bad{color:var(--red);border-color:#6b2222}
-main{max-width:1200px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr)}
-@media(max-width:920px){main{grid-template-columns:1fr}}
-.col{display:grid;gap:16px;align-content:start}
-.panel{background:var(--panel);border:1px solid var(--edge);border-radius:6px;padding:14px}
-.panel h2{margin:0 0 10px;font-size:15px;font-weight:700;color:var(--amber)}
-.ban{grid-column:1/-1;display:none;border-radius:6px;padding:14px 18px;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:18px;font-weight:700}
+::selection{background:var(--ink);color:var(--paper-2)}
+h1,h2,h3{margin:0;text-wrap:balance;overflow-wrap:break-word;min-width:0}
+p{margin:0;text-wrap:pretty}
+button{font:inherit;cursor:pointer;border-radius:0}
+button:focus-visible,input:focus-visible,a:focus-visible,iframe:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.btn{background:var(--ink);color:var(--paper-2);border:var(--bw) solid var(--ink);padding:10px 18px;font-weight:700;font-size:14px}
+.btn:hover{background:var(--red);border-color:var(--red)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.55;cursor:not-allowed;background:var(--paper-2);border-color:var(--rule-soft);color:var(--ink-2)}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn.ghost:hover{background:var(--ink);color:var(--paper-2);border-color:var(--ink)}
+.btn.inv{background:var(--paper-2);color:var(--ink);border-color:var(--paper-2)}
+.btn.inv:hover{background:var(--red);color:var(--red-ink);border-color:var(--red)}
+.btn.ghost.inv{background:transparent;color:var(--paper-2);border-color:var(--paper-2)}
+.btn.ghost.inv:hover{background:var(--paper-2);color:var(--ink)}
+input[type=text]{font:inherit;background:var(--paper-2);color:var(--ink);border:var(--bw) solid var(--ink);padding:10px 12px;min-width:0}
+.mast{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--sp-5);flex-wrap:wrap;padding:var(--sp-5) var(--sp-5) var(--sp-4);border-bottom:var(--bw) solid var(--rule);max-width:1440px;margin:0 auto}
+.wordmark{font-size:28px;font-weight:800;letter-spacing:-.03em;line-height:1}
+.sub{color:var(--muted);font-size:14px;margin-top:var(--sp-1)}
+.mast-side{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
+.pill{font-size:13px;color:var(--muted);border:var(--bw-thin) solid var(--rule-soft);padding:4px 10px;background:var(--paper-2)}
+.pill.ok{color:var(--green);border-color:var(--green)}
+.pill.bad{color:var(--red);border-color:var(--red)}
+main{max-width:1440px;margin:0 auto;padding:0 var(--sp-5) var(--sp-7)}
+.ban{display:none;gap:var(--sp-4);align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:18px;font-weight:700;padding:var(--sp-3) var(--sp-4);margin-top:var(--sp-4);border:var(--bw) solid var(--ink)}
 .ban.show{display:flex}
-.ban img{height:70px;border-radius:6px;border:2px solid #fff4}
-#banAcc{background:#a3142a;animation:pulse 1s infinite}
-#banStl{background:#5a2aa8}
-#banAmb{background:#0c6e47}
-@keyframes pulse{50%{background:#e02a46}}
-@media(prefers-reduced-motion:reduce){#banAcc{animation:none}.lamp.blink{animation:none!important}}
-canvas{width:100%;height:auto;display:block;background:#000;border-radius:4px}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
-.hint{color:var(--mut);font-size:13px}
-.signal{display:flex;align-items:center;gap:16px}
-.head{background:#000;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px}
-.lamp{width:38px;height:38px;border-radius:50%;background:#2a2f36;transition:background .15s,box-shadow .15s}
-.lamp.r.on{background:var(--red);box-shadow:0 0 20px var(--red)}
-.lamp.g.on{background:var(--green);box-shadow:0 0 20px var(--green)}
-.lamp.blink{animation:bl 1s steps(1) infinite}
-@keyframes bl{50%{background:#2a2f36;box-shadow:none}}
-.big{font-size:26px;font-weight:700;line-height:1.1}
-dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0}
-dt{color:var(--mut)}dd{margin:0;font-weight:700;text-align:right}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:#0d1014;border:1px solid var(--edge);border-radius:6px;padding:4px 6px 4px 10px;font-variant-numeric:tabular-nums;font-weight:700;letter-spacing:1px}
-.chip button{padding:0 7px;background:transparent;color:var(--red);font-size:16px;line-height:1.3}
-.chip.hit{border-color:var(--violet);color:var(--violet)}
-.seen{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.seen span{font-variant-numeric:tabular-nums;padding:2px 8px;border-radius:5px;background:#0d1014;border:1px solid var(--edge)}
-.seen span.s{background:#3a1d78;border-color:var(--violet)}
-#log{max-height:230px;overflow:auto;font-size:14px}
-#log div{padding:5px 0;border-bottom:1px dashed var(--edge)}
-#log b{color:var(--amber);font-weight:600;margin-right:6px;font-variant-numeric:tabular-nums}
-.chip.rg{border-color:#1d5a3b;color:var(--green)}.chip.pc{border-color:#1f4c6b;color:var(--cyan)}
-.seen span.u{background:#5a3a0c;border-color:var(--amber)}
-.seen span.n{background:#0f3a52;border-color:var(--cyan)}
-#banVio{background:#8a4b00}
-.ai{display:grid;grid-template-columns:minmax(0,1fr) 2fr 44px;gap:4px 8px;align-items:center;margin-top:10px;font-size:13px}
-.ai .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ai .b{height:8px;background:#0d1014;border-radius:4px;overflow:hidden}
-.ai .b i{display:block;height:100%;width:0;background:var(--cyan);transition:width .15s}
+.ban-acc{background:var(--red);color:var(--red-ink);border-color:var(--red)}
+.ban-stl{background:var(--ink);color:var(--paper-2)}
+.ban-vio{background:var(--paper-2);color:var(--ink);border-color:var(--red)}
+.ban-amb{background:var(--paper-2);color:var(--ink);border-color:var(--green)}
+.ban-actions{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
+.ban img{height:64px;border:var(--bw) solid currentColor}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:0;margin-top:var(--sp-5)}
+@media(max-width:960px){.layout{grid-template-columns:minmax(0,1fr)}}
+.col{display:grid;align-content:start}
+.col-a{border-right:var(--bw) solid var(--rule);padding-right:var(--sp-5)}
+.col-b{padding-left:var(--sp-5)}
+@media(max-width:960px){.col-a{border-right:0;padding-right:0}.col-b{padding-left:0}}
+.panel{padding:var(--sp-4) 0 var(--sp-5);border-bottom:var(--bw-thin) solid var(--rule-soft)}
+.panel:last-child{border-bottom:0}
+.panel h2{font-size:15px;font-weight:800;text-transform:none;border-top:0;margin-bottom:var(--sp-3)}
+.panel-signal h2{font-size:15px}
+.signal{display:flex;gap:var(--sp-5);align-items:center}
+.head{display:flex;flex-direction:column;gap:var(--sp-2);background:var(--paper-2);border:var(--bw) solid var(--ink);padding:var(--sp-2)}
+.lamp{width:44px;height:44px;border-radius:50%;background:var(--paper-2);border:var(--bw) solid var(--ink)}
+.lamp.r.on{background:var(--red)}
+.lamp.g.on{background:var(--lamp-green)}
+.lamp.blink{animation:lampblink 1s steps(1) infinite}
+@keyframes lampblink{50%{background:var(--paper-2)}}
+.sigtxt{font-size:56px;font-weight:800;letter-spacing:-.04em;line-height:1.02;text-transform:uppercase}
+.sigsub{color:var(--muted);font-size:13px;margin-top:var(--sp-1)}
+.hint{color:var(--muted);font-size:13px}
+canvas#cv{width:100%;height:auto;display:block;background:var(--ink);border:var(--bw) solid var(--ink)}
+.row{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-3);align-items:center}
+.ai{display:grid;grid-template-columns:minmax(0,1fr) 2fr 44px;gap:var(--sp-1) var(--sp-2);align-items:center;font-size:13px;margin-top:var(--sp-2)}
+.ai .b{height:10px;background:var(--paper-2);border:var(--bw-thin) solid var(--ink);overflow:hidden}
+.ai .b i{display:block;height:100%;width:100%;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .18s linear}
 .ai .b i.hot{background:var(--red)}
-.ai .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--mut)}
-#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#000;border:1px solid var(--amber);padding:9px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .2s}
+.ai .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+dl.kv{display:grid;grid-template-columns:1fr auto;gap:var(--sp-1) var(--sp-3);margin:0;font-size:14px}
+dl.kv dt{color:var(--muted)}
+dl.kv dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+#log{max-height:240px;overflow:auto;font-size:14px}
+#log div{padding:6px 0;border-bottom:var(--bw-thin) solid var(--rule-soft)}
+#log b{color:var(--ink);font-weight:800;margin-right:var(--sp-2);font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:var(--sp-1);margin-top:var(--sp-2)}
+.chip{display:inline-flex;align-items:center;gap:var(--sp-1);background:var(--paper-2);border:var(--bw-thin) solid var(--ink);padding:2px 4px 2px 8px;font-weight:700;font-variant-numeric:tabular-nums}
+.chip.rg{border-color:var(--green);color:var(--green)}
+.chip.pc{border-color:var(--ink)}
+.chip.hit{border-color:var(--red);color:var(--red)}
+.chip button{padding:0 6px;background:transparent;color:var(--muted);font-size:15px;border:0}
+.seen{display:flex;gap:var(--sp-1);flex-wrap:wrap;margin-top:var(--sp-2)}
+.seen span{font-variant-numeric:tabular-nums;padding:2px 8px;background:var(--paper-2);border:var(--bw-thin) solid var(--ink)}
+.seen span.s{background:var(--red);color:var(--red-ink);border-color:var(--red)}
+.seen span.u{border-color:var(--red)}
+.seen span.n{border-style:dotted;border-color:var(--red)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--paper-2);border:var(--bw) solid var(--ink);padding:10px 18px;opacity:0;pointer-events:none;transition:opacity .2s;font-weight:700}
 #toast.show{opacity:1}
+iframe#locMap{width:100%;height:240px;border:var(--bw) solid var(--ink);margin-top:var(--sp-2);display:none}
+a{color:var(--ink)}
+label{font-size:14px;color:var(--ink-2)}
+input[type=range]{accent-color:var(--ink);width:100%}
+@media(prefers-reduced-motion:reduce){
+  .lamp.blink{animation:none;background:var(--red)}
+  .ai .b i{transition:none}
+  #toast{transition:none}
+  .btn:active{transform:none}
+}
 </style></head><body>
-<header>
-  <div class="brand"><span class="gantry" aria-hidden="true"><i class="r"></i><i class="g"></i></span>
-    <div><h1>CrossWatch</h1><p class="sub">Accident, ambulance and stolen-car watch</p></div></div>
-  <div class="hd"><span id="conn" class="pill">connecting</span><span id="ctl" class="pill">signal controller: ?</span><span id="aiPill" class="pill">AI: loading</span><span id="ocrPill" class="pill">OCR: loading</span><button id="bSnd" class="ghost">Sound on</button></div>
+<header class="mast">
+  <div class="mast-brand">
+    <h1 class="wordmark">CrossWatch</h1>
+    <p class="sub">Accident, ambulance and plate watch</p>
+  </div>
+  <div class="mast-side">
+    <span id="conn" class="pill">connecting</span>
+    <span id="ctl" class="pill">signal controller: ?</span>
+    <span id="aiPill" class="pill">AI: loading</span>
+    <span id="ocrPill" class="pill">OCR: loading</span>
+    <button id="bSnd" class="btn ghost" type="button">Sound on</button>
+  </div>
 </header>
 
 <main>
-  <section id="banAcc" class="ban"><span id="accTxt"></span><img id="evi" alt="Evidence photo"><button id="bDl" class="ghost">Download evidence</button><button id="bRes" class="ghost">Mark as resolved</button></section>
-  <section id="banStl" class="ban"><span id="stlTxt"></span><button id="bAck" class="ghost">Dismiss</button></section>
-  <section id="banVio" class="ban"><span id="vioTxt"></span><button id="bAckV" class="ghost">Dismiss</button></section>
-  <section id="banAmb" class="ban"><span>Ambulance detected: green corridor is open</span></section>
+  <section id="banAcc" class="ban ban-acc"><span id="accTxt"></span><span class="ban-actions"><img id="evi" alt="" width="96" height="64" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><button id="bDl" class="btn ghost inv" type="button">Download evidence</button><button id="bRes" class="btn inv" type="button">Mark resolved</button></span></section>
+  <section id="banStl" class="ban ban-stl"><span id="stlTxt"></span><button id="bAck" class="btn inv" type="button">Dismiss</button></section>
+  <section id="banVio" class="ban ban-vio"><span id="vioTxt"></span><button id="bAckV" class="btn ghost" type="button">Dismiss</button></section>
+  <section id="banAmb" class="ban ban-amb"><span>Ambulance detected: green corridor is open</span></section>
 
-  <div class="col">
-    <div class="panel">
-      <h2>Live camera (black and white)</h2>
-      <canvas id="cv" width="640" height="480"></canvas>
-      <div class="row">
-        <button id="bTA" class="ghost">Test accident</button>
-        <button id="bTM" class="ghost">Test ambulance</button>
-        <button id="bMute" class="ghost">Mute buzzer</button>
+  <div class="layout">
+    <div class="col col-a">
+      <div class="panel">
+        <h2>Live camera</h2>
+        <canvas id="cv" width="640" height="480" aria-label="Live camera picture"></canvas>
+        <div class="row">
+          <button id="bTA" class="btn ghost" type="button">Test accident</button>
+          <button id="bTM" class="btn ghost" type="button">Test ambulance</button>
+          <button id="bMute" class="btn ghost" type="button">Mute buzzer</button>
+        </div>
+      </div>
+      <div class="panel" id="clipP" style="display:none">
+        <h2>Collision clip</h2>
+        <canvas id="clipCv" width="640" height="480" aria-label="Collision clip playback"></canvas>
+        <p class="hint" id="clipHint"></p>
+      </div>
+      <div class="panel">
+        <h2>Traffic light location</h2>
+        <div id="locName" style="font-size:20px;font-weight:800">Not set yet</div>
+        <iframe id="locMap" title="Map of the traffic light" loading="lazy" style="display:none"></iframe>
+        <p class="hint" style="margin-top:8px"><a id="locLink" href="#" target="_blank" rel="noopener" style="display:none">Open in Google Maps</a></p>
+        <div class="row">
+          <input type="text" id="inLocN" placeholder="Name, e.g. MG Road junction" style="flex:1 1 160px">
+          <input type="text" id="inLocC" placeholder="Latitude, longitude" style="flex:1 1 200px">
+          <button id="bLoc" class="btn" type="button">Save location</button>
+          <button id="bLocClear" class="btn ghost" type="button">Clear</button>
+        </div>
+        <p class="hint" style="margin-top:8px">In Google Maps, right-click the spot and click the numbers to copy them. The map needs internet.</p>
+      </div>
+      <div class="panel">
+        <h2>Event log</h2>
+        <div class="row" style="margin:0 0 8px"><button id="bCsv" class="btn ghost" type="button">Export log (CSV)</button></div>
+        <div id="log"><div class="hint">No events yet.</div></div>
       </div>
     </div>
-    <div class="panel" id="clipP" style="display:none"><h2>Collision video</h2><canvas id="clipCv" width="640" height="480"></canvas><p class="hint" id="clipHint"></p></div>
-    <div class="panel">
-      <h2>Traffic light location</h2>
-      <div id="locName" style="font-size:18px;font-weight:700">Not set yet</div>
-      <iframe id="locMap" title="Map of the traffic light" style="width:100%;height:240px;border:0;border-radius:4px;margin-top:8px;display:none" loading="lazy"></iframe>
-      <p class="hint"><a id="locLink" href="#" target="_blank" rel="noopener" style="color:var(--cyan);display:none">Open in Google Maps</a></p>
-      <div class="row"><input type="text" id="inLocN" inputmode="text" placeholder="Name, e.g. MG Road junction" style="flex:1 1 150px"><input type="text" id="inLocC" inputmode="text" placeholder="Latitude, longitude  e.g. 26.9124, 75.7873" style="flex:1 1 200px"><button id="bLoc">Save location</button><button id="bLocClear" class="ghost">Clear</button></div>
-      <p class="hint">Tip: in Google Maps, right-click the spot and click the numbers to copy them. The map needs internet.</p>
-    </div>
-    <div class="panel"><h2>Event log</h2><div class="row" style="margin:0 0 8px"><button id="bCsv" class="ghost">Export log (CSV)</button></div><div id="log"></div></div>
-  </div>
 
-  <div class="col">
-    <div class="panel">
-      <h2>Traffic signal</h2>
-      <div class="signal">
-        <div class="head"><div id="lR" class="lamp r"></div><div id="lG" class="lamp g"></div></div>
-        <div><div class="big" id="sigTxt">no data</div><div class="hint" id="sigSub"></div></div>
+    <div class="col col-b">
+      <div class="panel panel-signal">
+        <h2>Traffic signal</h2>
+        <div class="signal">
+          <div class="head"><div id="lR" class="lamp r"></div><div id="lG" class="lamp g"></div></div>
+          <div><div class="sigtxt" id="sigTxt">NO DATA</div><div class="sigsub" id="sigSub"></div></div>
+        </div>
       </div>
-    </div>
 
-    <div class="panel"><h2>Signal timings</h2><div class="row"><label>Green (s) <input type="text" id="inSetG" inputmode="numeric" style="width:70px"></label><label>Red (s) <input type="text" id="inSetR" inputmode="numeric" style="width:70px"></label><button id="bSet">Save timings</button></div><p class="hint" id="setMsg">Base cycle. Demand adaptation works in Pre-trained AI mode; Teachable Machine mode uses the base cycle.</p></div>
-    <div class="panel">
-      <h2>AI detector (runs in this browser)</h2>
-      <div class="hint" id="aiSt">Starting...</div>
-      <div class="ai" id="aiBars"></div>
-      <div class="row"><input type="text" id="inM" placeholder="Own Teachable Machine model link (optional)" style="flex:1"><button id="bLoadU" class="ghost">Use it</button><button id="bPre" class="ghost">Pre-trained</button></div>
-      <div class="row"><input type="text" id="inL" placeholder="class name, e.g. accident" style="flex:1"><button id="bSave" class="ghost">Save photo</button><button id="bBurst" class="ghost">Save 10</button></div>
-      <p class="hint">Saves 224x224 black-and-white photos to this PC (only needed if you train your own model).</p>
-    </div>
+      <div class="panel">
+        <h2>Signal timings</h2>
+        <div class="row" style="margin-top:0">
+          <label>Green (s) <input type="text" id="inSetG" inputmode="numeric" style="width:72px"></label>
+          <label>Red (s) <input type="text" id="inSetR" inputmode="numeric" style="width:72px"></label>
+          <button id="bSet" class="btn" type="button">Save timings</button>
+        </div>
+        <p class="hint" id="setMsg" style="margin-top:8px">Base cycle. Actual lengths adapt to traffic demand from the pre-trained AI; Teachable Machine mode uses the base cycle.</p>
+      </div>
 
-    <div class="panel">
-      <h2>Today</h2>
-      <dl>
-        <dt>Accidents</dt><dd id="sAcc">0</dd>
-        <dt>Ambulance priority runs</dt><dd id="sAmb">0</dd>
-        <dt>Stolen-car alerts</dt><dd id="sStl">0</dd>
-        <dt>Registration / pollution flags</dt><dd id="sVio">0</dd>
-        <dt>Camera speed</dt><dd id="sFps">-</dd>
-        <dt>Device address</dt><dd id="sIp">-</dd>
-      </dl>
-    </div>
+      <div class="panel">
+        <h2>AI detector</h2>
+        <div class="hint" id="aiSt">Starting…</div>
+        <div class="ai" id="aiBars"></div>
+        <div class="row"><input type="text" id="inM" placeholder="Own Teachable Machine model link" style="flex:1"><button id="bLoadU" class="btn ghost" type="button">Use it</button><button id="bPre" class="btn ghost" type="button">Pre-trained</button></div>
+        <div class="row"><input type="text" id="inL" placeholder="class name, e.g. accident" style="flex:1"><button id="bSave" class="btn ghost" type="button">Save photo</button><button id="bBurst" class="btn ghost" type="button">Save 10</button></div>
+        <p class="hint" style="margin-top:8px">Saves 224x224 black-and-white photos to this PC, only needed if you train your own model.</p>
+      </div>
 
-    <div id="lists"></div>
+      <div class="panel">
+        <h2>Today</h2>
+        <dl class="kv">
+          <dt>Accidents</dt><dd id="sAcc">0</dd>
+          <dt>Ambulance priority runs</dt><dd id="sAmb">0</dd>
+          <dt>Stolen-car alerts</dt><dd id="sStl">0</dd>
+          <dt>Registration / pollution flags</dt><dd id="sVio">0</dd>
+          <dt>Camera speed</dt><dd id="sFps">-</dd>
+          <dt>Device address</dt><dd id="sIp">-</dd>
+        </dl>
+      </div>
 
-    <div class="panel">
-      <h2>Number reader</h2>
-      <p class="hint" id="ocrSt">Starting...</p>
-      <div class="seen" id="seen"></div>
-      <div class="row"><button id="bZone" class="ghost">Set plate zone</button><button id="bZoneX" class="ghost">Clear zone</button></div>
-      <label class="hint" style="display:block;margin-top:8px">Join broken digits: <b id="jnVal">4</b><input type="range" id="join" min="0" max="8" step="1" value="4" style="width:100%"></label>
-      <p class="hint" id="zoneHint">Tip: drag a box on the live picture where plates pass. The reader then enlarges and sharpens only that part, which helps a lot with a blurry camera.</p>
-      <div class="row"><input type="text" id="inT" inputmode="text" placeholder="Test plate, e.g. RJ14AB1234" style="flex:1"><button id="bSim" class="ghost">Simulate sighting</button></div>
+      <div id="lists"></div>
+
+      <div class="panel">
+        <h2>Number reader</h2>
+        <p class="hint" id="ocrSt">Starting…</p>
+        <div class="seen" id="seen"></div>
+        <div class="row"><button id="bZone" class="btn ghost" type="button">Set plate zone</button><button id="bZoneX" class="btn ghost" type="button">Clear zone</button></div>
+        <label style="display:block;margin-top:8px">Join broken digits: <b id="jnVal">4</b><input type="range" id="join" min="0" max="8" step="1" value="4" aria-label="Join broken digits"></label>
+        <p class="hint" id="zoneHint">Drag a box on the live picture where plates pass. The reader then enlarges and sharpens only that part, which helps with a blurry camera.</p>
+        <div class="row"><input type="text" id="inT" inputmode="text" placeholder="Test plate, e.g. RJ14AB1234" style="flex:1"><button id="bSim" class="btn ghost" type="button">Simulate sighting</button></div>
+      </div>
     </div>
   </div>
 </main>
