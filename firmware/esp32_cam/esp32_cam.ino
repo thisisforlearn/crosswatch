@@ -722,6 +722,8 @@ void setup() {
   server.on("/api/ambclear", hAmbClear);
   server.on("/api/ping", hPing);
   server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
+  static const char* kAuthHeaders[] = {"X-Pin", "X-Token"};
+  server.collectHeaders(kAuthHeaders, 2);  // WebServer drops unlisted headers: auth would always fail without this
   server.begin();
 
   logEvent("System online");

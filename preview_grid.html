@@ -1044,8 +1044,10 @@ setInterval(poll,800);poll();frame();startAI();startOCR();
         c.crossing = true; reserved = true;   // committed: hold the junction
       }
       // Otherwise it brakes and queues exactly at the line (also when the
-      // light just changed while it was rolling over the line).
-      const holdAtLine = !c.crossing && ( !greenNow || reserved) && dist < 150;
+      // light just changed while it was rolling over the line). The lower
+      // bound matters: a car that already crossed must never be pulled
+      // back to the line (that was the blue-car teleport glitch).
+      const holdAtLine = !c.crossing && ( !greenNow || reserved) && dist < 150 && dist > -80;
       const target = holdAtLine ? Math.min(c.vmax, Math.max(0, dist * 2.2)) : c.vmax;
       c.v += (target - c.v) * Math.min(1, dt * 4);
       if (target === 0 && c.v < 2) c.v = 0;
