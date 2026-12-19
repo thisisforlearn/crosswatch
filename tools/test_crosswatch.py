@@ -41,7 +41,7 @@ check('no yellow lamp in dashboard', 'id="lY"' not in page and "getElementById('
 
 # 4. Plate confirmation needs >1 read; flagged only when raised.
 check('CONFIRM_READS is 2', re.search(r'#define CONFIRM_READS\s+2', esp32) is not None)
-check('flagged stamped only when raised', 'if (raised) sg[k].flagged = now;' in esp32)
+check('flagged stamped only when raised', 'sg[k].flagStl = now' in esp32 and 'sg[k].flagVio = now' in esp32 and '.flagged' not in esp32)
 
 # 5. JPEG buffer cap present before copy.
 check('sendJpeg rejects oversize frames', 'len > JPG_CAP' in esp32)
@@ -61,13 +61,13 @@ for p in (r'firmware/esp32_cam/esp32_cam.ino', r'firmware/controller/controller.
 # 8. Accident latch + priority + drift-free phase advance in controller.
 check('accident latch needs 3 clear polls', 'accClearPolls < 3' in ctl)
 mode_block = ctl[ctl.index('Mode want;'):] if 'Mode want;' in ctl else ''
-check('accident beats ambulance', 'else if (link && rAcc)' in mode_block and 'else if (link && rAmb)' in mode_block and mode_block.index('else if (link && rAcc)') < mode_block.index('else if (link && rAmb)'))
+check('accident beats ambulance', 'else if (camLive && rAcc)' in mode_block and 'else if (camLive && rAmb)' in mode_block and mode_block.index('else if (camLive && rAcc)') < mode_block.index('else if (camLive && rAmb)'))
 check('phase advance accumulates (no drift)', 'phStart += phaseLen(ph)' in ctl)
 check('relay writes deduped', 's == lastLight' in ctl)
 
 # 9. ESP32 resilience: no restart boot-loop on camera failure, JSON escaping used.
 check('no ESP.restart on camera failure path', 'Camera init failed' in esp32 and 'ESP.restart' not in esp32)
-check('jsonEsc used in buildState', esp32.count('jsonEsc(') >= 5)
+check('JSON escaping used in buildState', esp32.count('appendEscaped(j,') >= 5)
 
 # 10. Settings + demand dynamic timing endpoints exist.
 check('/api/settings route', '"/api/settings"' in esp32)

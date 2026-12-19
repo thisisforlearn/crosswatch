@@ -1,5 +1,10 @@
 #pragma once
 // CrossWatch controller (ESP8266) configuration template.
+// Relay drive note: the sketch uses open-drain active-low drive (OFF = pin
+// INPUT). That requires pull-ups to 3.3 V on the relay board inputs —
+// especially for GREEN on D0/GPIO16, which has no internal pull-up option.
+// If your relay board has no pull-ups, switch RELAY_OPEN_DRAIN to 0 in
+// controller.ino (push-pull drive) instead. No wiring change either way.
 // Copy to config.h (git-ignored). CW_AP_* and CW_CTL_TOKEN must match the
 // ESP32-CAM config.h exactly. Never commit a filled config.h.
 #define CW_AP_SSID      "CrossWatch"
