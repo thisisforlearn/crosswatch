@@ -163,7 +163,7 @@ input[type=range]{accent-color:var(--ink);width:100%}
 </header>
 
 <main>
-  <section id="banAcc" class="ban ban-acc" role="alert"><span id="accTxt"></span><span class="ban-actions"><img id="evi" alt="No evidence photo yet" width="96" height="64" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><button id="bDl" class="btn ghost inv" type="button">Download evidence</button><button id="bRes" class="btn inv" type="button">Mark resolved</button></span></section>
+  <section id="banAcc" class="ban ban-acc" role="alert"><span id="accTxt"></span><span class="ban-actions"><img id="evi" alt="No evidence photo yet" width="96" height="64" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><span id="eviSt" class="hint"></span><button id="bDl" class="btn ghost inv" type="button">Download evidence</button><button id="bRes" class="btn inv" type="button">Mark resolved</button></span></section>
   <section id="banStl" class="ban ban-stl" role="alert"><span id="stlTxt"></span><button id="bAck" class="btn inv" type="button">Dismiss</button></section>
   <section id="banVio" class="ban ban-vio" role="alert"><span id="vioTxt"></span><button id="bAckV" class="btn ghost" type="button">Dismiss</button></section>
   <section id="banAmb" class="ban ban-amb" role="alert"><span>Ambulance detected: green corridor is open</span></section>
@@ -331,9 +331,9 @@ async function fetchEvidence(forId){
   const seq=++evidenceSeq;
   const ctl=new AbortController();evidenceCtl=ctl;
   const to=setTimeout(()=>ctl.abort(),6000);
-  const img=$('evi');
+  const img=$('evi'),st=$('eviSt');
   try{
-    img.alt='Evidence photo loading';
+    img.alt='Evidence photo loading';if(st)st.textContent='loading…';
     const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});
     if(!r.ok)throw new Error('http '+r.status);
     const blob=await r.blob();
@@ -344,9 +344,10 @@ async function fetchEvidence(forId){
     const old=img.src;
     img.src=url;
     img.alt='Evidence photo for accident '+(forId===undefined?'':forId);
+    if(st)st.textContent='';
     if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
     return true;
-  }catch(e){img.alt='Evidence photo unavailable';return false}
+  }catch(e){img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable';return false}
   finally{clearTimeout(to);if(evidenceCtl===ctl)evidenceCtl=null;evidBusy=false}
 }
 const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast(e.message&&e.message!=='request failed'?e.message:'Failed — check camera connection')});
@@ -703,7 +704,7 @@ async function startPre(){
   det=await cocoSsd.load({base:'mobilenet_v2'});
   mob=await mobilenet.load({version:2,alpha:1.0});
   makeBars(['Ambulance','Accident']);
-  aiMsg('Pre-trained AI watching the road (black and white).','running');
+  aiMsg('Pre-trained AI watching the road.','running');
   preLoop();
 }
 function overlapFrac(a,b){
@@ -932,6 +933,7 @@ async function startOCR(){
     $('ocrSt').textContent='Reading number plates. Keep this tab open.';
     ocrLoop();
   }catch(err){
+    ocrEnabled=false;setOcrUi();
     const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}
     $('ocrSt').textContent='Could not start the number reader (no internet?). Use "Simulate sighting" instead.';
   }finally{ocrStarting=false}
@@ -1029,7 +1031,7 @@ async function ocrLoop(){
     }
   }catch(e){
     console.log(e);
-    if(e.message!=='busy'){ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;setOcrUi();const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors. Press "Turn reader on" to retry.';return}}
+    if(e.message!=='busy'){ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;ocrEnabled=false;setOcrUi();const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors. Press "Turn reader on" to retry.';return}}
   }finally{if(ocrSnapBmp){const b=ocrSnapBmp;ocrSnapBmp=null;releaseBmp(b)}}
   if(!document.hidden)later('ocr',ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
@@ -1092,7 +1094,8 @@ setOcrUi();pollTick();frame();startAI();
     { axis: 'h', dir:  1, lane: 196, pos: -80, v: 90, vmax: 175, color: '#eceae3' },
     { axis: 'h', dir: -1, lane: 288, pos: 720, v: 100, vmax: 165, color: '#3a6ea5' },
     { axis: 'v', dir:  1, lane: 276, pos: -70, v: 85, vmax: 155, color: '#9aa3ad' },
-    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 95, vmax: 165, color: '#c9cdd2' }
+    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 95, vmax: 165, color: '#c9cdd2' },
+    { axis: 'h', dir: 1, lane: 240, pos: -120, v: 120, vmax: 205, color: '#f4f2ec', amb: true }
   ];
 
   function rr(c, x, y, w, h, r){
@@ -1157,6 +1160,17 @@ setOcrUi();pollTick();frame();startAI();
     rr(g, 15, -9, 8, 18, 3); g.fill();
     g.fillStyle = '#ffe9b0'; g.fillRect(29, -10, 3, 6); g.fillRect(29, 4, 3, 6);
     g.fillStyle = '#ff4d3d'; g.fillRect(-32, -10, 3, 6); g.fillRect(-32, 4, 3, 6);
+    if (c.amb){
+      g.fillStyle = '#ffffff'; rr(g, -8, -9, 20, 18, 4); g.fill();
+      g.fillStyle = '#d4071a';
+      g.fillRect(-2, -6, 8, 12);
+      g.fillRect(-5, -2, 14, 4);
+      const blink = Math.floor(performance.now() / 250) % 2;
+      g.fillStyle = blink ? '#ff3b30' : '#2f6bff';
+      g.fillRect(-11, -15, 6, 4); g.fillRect(-11, 11, 6, 4);
+      g.fillStyle = blink ? '#2f6bff' : '#ff3b30';
+      g.fillRect(6, -15, 6, 4); g.fillRect(6, 11, 6, 4);
+    }
     g.restore();
   }
 
@@ -1173,6 +1187,12 @@ setOcrUi();pollTick();frame();startAI();
   const zone = { x0: 180, x1: 460, y0: 100, y1: 380 };
 
   function step(dtOverride, atOverride){
+    if (demo.amb){
+      cars.forEach(function(c){ if (c.amb) c.wasActive = true; });
+    } else {
+      cars.forEach(function(c){ if (c.amb && c.wasActive){ c.pos = -120; c.crossing = false; c.ticket = undefined; c.wasActive = false; } });
+    }
+    const active = cars.filter(function(c){ return !c.amb || demo.amb; });
     const now = atOverride === undefined ? performance.now() : atOverride;
     let dt = dtOverride === undefined ? (now - lastT) / 1000 : dtOverride / 1000;
     lastT = now;
@@ -1182,17 +1202,17 @@ setOcrUi();pollTick();frame();startAI();
     const greenNow = demo.acc ? false : (demo.amb ? true : e.green);
 
     // A car stops counting as crossing only once its body fully leaves the area.
-    for (const c of cars){
+    for (const c of active){
       if (c.crossing && !boxHits(carBox(c), zone)) { c.crossing = false; c.ticket = undefined; }
     }
-    let reserved = cars.some(function(c){ return c.crossing; });
+    let reserved = active.some(function(c){ return c.crossing; });
     const stopOf = function(c){ return c.axis === 'h' ? (c.dir > 0 ? 200 : 440) : (c.dir > 0 ? 120 : 360); };
     const distOf = function(c){ return (stopOf(c) - c.pos) * c.dir; };
     // Fair admission: at most one car enters, strict FIFO by ticket. A car
     // gets its ticket when it first queues at the line, so no car can starve.
     // d <= 3: a queued car snaps to exactly 3 px before the line.
     if (!reserved && greenNow){
-      const elig = cars.filter(function(c){ const d = distOf(c); return !c.crossing && d <= 3 && d > -80; });
+      const elig = active.filter(function(c){ const d = distOf(c); return !c.crossing && d <= 3 && d > -80; });
       if (elig.length){
         elig.forEach(function(c){ if (c.ticket === undefined) c.ticket = ++ticketCounter; });
         elig.sort(function(a,b){ return a.ticket - b.ticket; });
@@ -1200,7 +1220,7 @@ setOcrUi();pollTick();frame();startAI();
       }
     }
 
-    for (const c of cars){
+    for (const c of active){
       const stop = stopOf(c);
       const dist = distOf(c);
       // Otherwise it brakes and queues exactly at the line (also when the
@@ -1262,7 +1282,7 @@ setOcrUi();pollTick();frame();startAI();
     const g = ctx;
     step();
     g.drawImage(roadLayer, 0, 0);   // static road painted once, blitted per frame
-    cars.forEach(function(c){ drawCar(ctx, c); });
+    cars.forEach(function(c){ if (!c.amb || demo.amb) drawCar(ctx, c); });
     const e = engine();
     const greenLamp = demo.acc ? false : (demo.amb ? true : e.green);
     // roadside signal, matching the dashboard state

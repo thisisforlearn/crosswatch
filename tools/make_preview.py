@@ -96,7 +96,8 @@ DEMO = r'''<script>
     { axis: 'h', dir:  1, lane: 196, pos: -80, v: 90, vmax: 175, color: '#eceae3' },
     { axis: 'h', dir: -1, lane: 288, pos: 720, v: 100, vmax: 165, color: '#3a6ea5' },
     { axis: 'v', dir:  1, lane: 276, pos: -70, v: 85, vmax: 155, color: '#9aa3ad' },
-    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 95, vmax: 165, color: '#c9cdd2' }
+    { axis: 'v', dir: -1, lane: 366, pos: 550, v: 95, vmax: 165, color: '#c9cdd2' },
+    { axis: 'h', dir: 1, lane: 240, pos: -120, v: 120, vmax: 205, color: '#f4f2ec', amb: true }
   ];
 
   function rr(c, x, y, w, h, r){
@@ -161,6 +162,17 @@ DEMO = r'''<script>
     rr(g, 15, -9, 8, 18, 3); g.fill();
     g.fillStyle = '#ffe9b0'; g.fillRect(29, -10, 3, 6); g.fillRect(29, 4, 3, 6);
     g.fillStyle = '#ff4d3d'; g.fillRect(-32, -10, 3, 6); g.fillRect(-32, 4, 3, 6);
+    if (c.amb){
+      g.fillStyle = '#ffffff'; rr(g, -8, -9, 20, 18, 4); g.fill();
+      g.fillStyle = '#d4071a';
+      g.fillRect(-2, -6, 8, 12);
+      g.fillRect(-5, -2, 14, 4);
+      const blink = Math.floor(performance.now() / 250) % 2;
+      g.fillStyle = blink ? '#ff3b30' : '#2f6bff';
+      g.fillRect(-11, -15, 6, 4); g.fillRect(-11, 11, 6, 4);
+      g.fillStyle = blink ? '#2f6bff' : '#ff3b30';
+      g.fillRect(6, -15, 6, 4); g.fillRect(6, 11, 6, 4);
+    }
     g.restore();
   }
 
@@ -177,6 +189,12 @@ DEMO = r'''<script>
   const zone = { x0: 180, x1: 460, y0: 100, y1: 380 };
 
   function step(dtOverride, atOverride){
+    if (demo.amb){
+      cars.forEach(function(c){ if (c.amb) c.wasActive = true; });
+    } else {
+      cars.forEach(function(c){ if (c.amb && c.wasActive){ c.pos = -120; c.crossing = false; c.ticket = undefined; c.wasActive = false; } });
+    }
+    const active = cars.filter(function(c){ return !c.amb || demo.amb; });
     const now = atOverride === undefined ? performance.now() : atOverride;
     let dt = dtOverride === undefined ? (now - lastT) / 1000 : dtOverride / 1000;
     lastT = now;
@@ -186,17 +204,17 @@ DEMO = r'''<script>
     const greenNow = demo.acc ? false : (demo.amb ? true : e.green);
 
     // A car stops counting as crossing only once its body fully leaves the area.
-    for (const c of cars){
+    for (const c of active){
       if (c.crossing && !boxHits(carBox(c), zone)) { c.crossing = false; c.ticket = undefined; }
     }
-    let reserved = cars.some(function(c){ return c.crossing; });
+    let reserved = active.some(function(c){ return c.crossing; });
     const stopOf = function(c){ return c.axis === 'h' ? (c.dir > 0 ? 200 : 440) : (c.dir > 0 ? 120 : 360); };
     const distOf = function(c){ return (stopOf(c) - c.pos) * c.dir; };
     // Fair admission: at most one car enters, strict FIFO by ticket. A car
     // gets its ticket when it first queues at the line, so no car can starve.
     // d <= 3: a queued car snaps to exactly 3 px before the line.
     if (!reserved && greenNow){
-      const elig = cars.filter(function(c){ const d = distOf(c); return !c.crossing && d <= 3 && d > -80; });
+      const elig = active.filter(function(c){ const d = distOf(c); return !c.crossing && d <= 3 && d > -80; });
       if (elig.length){
         elig.forEach(function(c){ if (c.ticket === undefined) c.ticket = ++ticketCounter; });
         elig.sort(function(a,b){ return a.ticket - b.ticket; });
@@ -204,7 +222,7 @@ DEMO = r'''<script>
       }
     }
 
-    for (const c of cars){
+    for (const c of active){
       const stop = stopOf(c);
       const dist = distOf(c);
       // Otherwise it brakes and queues exactly at the line (also when the
@@ -266,7 +284,7 @@ DEMO = r'''<script>
     const g = ctx;
     step();
     g.drawImage(roadLayer, 0, 0);   // static road painted once, blitted per frame
-    cars.forEach(function(c){ drawCar(ctx, c); });
+    cars.forEach(function(c){ if (!c.amb || demo.amb) drawCar(ctx, c); });
     const e = engine();
     const greenLamp = demo.acc ? false : (demo.amb ? true : e.green);
     // roadside signal, matching the dashboard state
