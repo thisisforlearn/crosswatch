@@ -15,9 +15,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   --paper:#f6f6f3; --paper-2:#ffffff; --ink:#121212; --ink-2:#2e2e2c;
   --muted:#63635e; --rule:#121212; --rule-soft:#d6d6cf;
   --red:#d4071a; --red-ink:#ffffff; --green:#0a6b38;
-  --lamp-off:#3a3a37; --lamp-green:#1fbf6b;
+  --lamp-green:#1fbf6b;
   --font:"Helvetica Neue",Helvetica,Arial,sans-serif;
-  --mono:"Cascadia Mono",Consolas,monospace;
   --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px; --sp-7:48px;
   --bw:2px; --bw-thin:1px;
 }
@@ -93,7 +92,6 @@ dl.kv dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-
 .chip{display:inline-flex;align-items:center;gap:var(--sp-1);background:var(--paper-2);border:var(--bw-thin) solid var(--ink);padding:2px 4px 2px 8px;font-weight:700;font-variant-numeric:tabular-nums}
 .chip.rg{border-color:var(--green);color:var(--green)}
 .chip.pc{border-color:var(--ink)}
-.chip.hit{border-color:var(--red);color:var(--red)}
 .chip button{padding:0 6px;background:transparent;color:var(--muted);font-size:15px;border:0}
 .seen{display:flex;gap:var(--sp-1);flex-wrap:wrap;margin-top:var(--sp-2)}
 .seen span{font-variant-numeric:tabular-nums;padding:2px 8px;background:var(--paper-2);border:var(--bw-thin) solid var(--ink)}
@@ -298,6 +296,8 @@ async function fetchEvidence(forId){
   evidBusy=true;if(forId!==undefined)evidForId=forId;
   const seq=++evidenceSeq;
   const img=$('evi'),st=$('eviSt');
+  const stale=()=>seq!==evidenceSeq||(forId!==undefined&&forId!==lastAcc);
+  const dropLoading=()=>{img.alt='Evidence photo';if(st)st.textContent=''};
   try{
     img.alt='Evidence photo loading';if(st)st.textContent='loading…';
     let blob=null;
@@ -314,8 +314,7 @@ async function fetchEvidence(forId){
         await new Promise(r=>setTimeout(r,400));
       }finally{clearTimeout(to)}
     }
-    if(seq!==evidenceSeq)return false;
-    if(forId!==undefined&&forId!==lastAcc)return false;
+    if(stale()){dropLoading();return false}
     if(!blob||!blob.size)throw new Error('empty');
     const url=URL.createObjectURL(blob);
     const old=img.src;
@@ -325,8 +324,11 @@ async function fetchEvidence(forId){
     if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
     return true;
   }catch(e){
-    img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable';
-    evidForId=-1;  // clear the "already tried" marker so a later poll can retry
+    if(seq===evidenceSeq&&(forId===undefined||forId===lastAcc)){img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable'}
+    else dropLoading();
+    // Auth and not-found failures will not fix themselves by retrying, so keep
+    // the "already tried" marker; transient failures may retry on a later poll.
+    if(!(e&&(e.status===401||e.status===403||e.status===404)))evidForId=-1;
     return false;
   }
   finally{evidBusy=false}
@@ -400,7 +402,7 @@ function render(s){
   $('sVio').textContent=s.nVio;
   renderLists(s);
   renderLoc(s);
-  if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;postRoll=CLIP_POST;clipGen++}
+  if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;stopClip();postRoll=CLIP_POST;clipGen++}
   const _sk=JSON.stringify([hasReg,hasPuc,s.seen||[]]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=seenArr.map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
     return '<span class="'+(f&1?'s':(f&2?'u':(f&4?'n':'')))+'">'+esc(p[0])+(t.length?' - '+t.join(', '):' - ok')+'</span>'}).join('');}
   const _lk=JSON.stringify(s.ev||[]);if(_lk!==lastLogKey){lastLogKey=_lk;$('log').innerHTML=(Array.isArray(s.ev)?s.ev:[]).map(e=>'<div><b>'+esc(e[0])+'</b>'+esc(e[1])+'</div>').join('')||'<div class="hint">No events yet.</div>';}
@@ -412,7 +414,8 @@ function render(s){
 const cv=$('cv'),cx=cv.getContext('2d');
 let overlay=[],zone=null,drag=null,zoneMode=false;
 try{zone=JSON.parse(localStorage.getItem('zone')||'null')}catch(e){}
-if(zone&&!(Array.isArray(zone)&&zone.length===4&&zone.every(v=>Number.isFinite(v))&&zone[0]>=0&&zone[1]>=0&&zone[2]>0.02&&zone[3]>0.02&&zone[0]+zone[2]<=1.01&&zone[1]+zone[3]<=1.01))zone=null;
+const zoneAr=Array.isArray(zone)&&zone.length===4?zone[2]*cv.width/Math.max(1,zone[3]*cv.height):0;
+if(zone&&!(Array.isArray(zone)&&zone.length===4&&zone.every(v=>Number.isFinite(v))&&zone[0]>=0&&zone[1]>=0&&zone[2]>0.02&&zone[3]>0.02&&zone[0]+zone[2]<=1.01&&zone[1]+zone[3]<=1.01&&zoneAr>=0.2&&zoneAr<=10))zone=null;
 function draw(){
   if(!lastBmp)return;
   if(cv.width!==lastBmp.width)cv.width=lastBmp.width;if(cv.height!==lastBmp.height)cv.height=lastBmp.height;cx.drawImage(lastBmp,0,0);
@@ -453,20 +456,27 @@ function releaseBmp(b){
   if(encPins.has(b))return;
   try{b.close()}catch(e){}
 }
+let frameBusy=false;
 async function frame(){
-  if(!document.hidden&&stateOk){
-    const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),2500);
-    try{
-      const r=await fetch('/capture?'+Date.now(),{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-      if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId,ts:Date.now()};releaseBmp(old);draw();recordClip();}
-    }catch(e){}finally{clearTimeout(to)}
+  if(frameBusy)return;
+  frameBusy=true;
+  try{
+    if(!document.hidden&&stateOk){
+      const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),2500);
+      try{
+        const r=await fetch('/capture?'+Date.now(),{cache:'no-store',headers:authHdr(),signal:ctl.signal});
+        if(r.ok){const blob=await r.blob();const old=lastBmp;lastBmp=await createImageBitmap(blob);camFrameId++;frameSnap={bmp:lastBmp,fid:camFrameId};releaseBmp(old);draw();recordClip();}
+      }catch(e){}finally{clearTimeout(to)}
+    }
+  }finally{
+    frameBusy=false;
+    if(!document.hidden)later('frame',frame,90);
   }
-  if(!document.hidden)later('frame',frame,90);
 }
 
 
 $('bSnd').onclick=()=>{snd=!snd;if(!snd){sirenTimers.forEach(clearTimeout);sirenTimers=[]}$('bSnd').textContent='Browser alerts '+(snd?'on':'off');$('bSnd').setAttribute('aria-pressed',String(snd))};
-$('bUnlock').onclick=()=>{const v=($('inPin').value||'').trim();if(!v){toast('Enter the admin PIN');return}setPin(v);$('inPin').value='';toast('PIN set, checking…');poll()};
+$('bUnlock').onclick=()=>{const v=($('inPin').value||'').trim();if(!v){toast('Enter the admin PIN');return}setPin(v);evidForId=-1;$('inPin').value='';toast('PIN set, checking…');poll()};
 $('inPin').addEventListener('keydown',e=>{if(e.key==='Enter')$('bUnlock').click()});
 $('bAckAi').onclick=()=>{clearTimeout(aiBanTo);$('banAi').classList.remove('show')};
 $('bTA').onclick=()=>act('/api/sim?type=accident','Test accident sent');
@@ -484,7 +494,7 @@ $('bDl').onclick=async()=>{const ctl=new AbortController();const to=setTimeout((
 $('bCsv').onclick=()=>{const rows=(S&&S.ev)?S.ev.slice().reverse().map(e=>'"'+String(e[0]).replace(/"/g,'""')+'","'+String(e[1]).replace(/"/g,'""')+'"').join('\n'):'';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['time,event\n'+rows],{type:'text/csv'}));a.download='crosswatch-log.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
 $('bAckV').onclick=()=>act('/api/resolve?type=vio','Dismissed');
 $('bZone').onclick=()=>{zoneMode=!zoneMode;cv.style.cursor=zoneMode?'crosshair':'';cv.style.touchAction=zoneMode?'none':'';$('bZone').textContent=zoneMode?'Drag on the picture...':'Set plate zone';$('bZone').setAttribute('aria-pressed',String(zoneMode))};
-$('bZoneX').onclick=()=>{zone=null;try{localStorage.removeItem('zone')}catch(e){}toast('Plate zone cleared');draw()};
+$('bZoneX').onclick=()=>{zone=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';$('bZone').setAttribute('aria-pressed','false');try{localStorage.removeItem('zone')}catch(e){}toast('Plate zone cleared');draw()};
 $('bOcr').onclick=()=>{
   ocrEnabled=!ocrEnabled;
   if(!ocrEnabled){ocrOn=false;setOcrUi();$('ocrSt').textContent='Number reader off.'}
@@ -527,7 +537,7 @@ function stopClip(id){
   clipRun++;
   clearTimeout(timers.clip);delete timers.clip;
   releaseBmp(clipDecoded);clipDecoded=null;
-  clipFrames=null;
+  clipFrames=null;postRoll=0;
   const h=$('clipHint');if(h)h.textContent='Collision clip finished';
 }
 function recordClip(){
@@ -545,7 +555,7 @@ function recordClip(){
     }catch(e){}
     if(gen===clipGen&&blob){ring.push({blob,t});while(ring.length>CLIP_N+CLIP_POST)ring.shift();}
     encPins.delete(b);releaseBmp(b);
-    if(end&&gen===clipGen){clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
+    if(end&&gen===clipGen){clipGen++;clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
   }).catch(()=>{});
 }
 async function playClip(){
@@ -586,6 +596,7 @@ function renderLoc(s){
   $('locName').textContent=L.n||'Traffic light';
   if(!locNDirty&&document.activeElement!==$('inLocN'))$('inLocN').value=L.n||'';
   if(!locCDirty&&document.activeElement!==$('inLocC'))$('inLocC').value=(L.lat!==undefined&&L.lon!==undefined)?(L.lat+', '+L.lon):'';
+  if(!(Number.isFinite(L.lat)&&Number.isFinite(L.lon))){$('locMap').style.display='none';$('locLink').style.display='none';return}
   const dx=.004,dy=.0025,bb=[L.lon-dx,L.lat-dy,L.lon+dx,L.lat+dy].map(v=>v.toFixed(6)).join('%2C');
   $('locMap').src='https://www.openstreetmap.org/export/embed.html?bbox='+bb+'&layer=mapnik&marker='+encodeURIComponent(L.lat+','+L.lon);
   $('locMap').style.display='block';
@@ -659,7 +670,7 @@ $('bSave').onclick=savePhoto;
 $('bBurst').onclick=()=>{for(let i=0;i<10;i++)setTimeout(savePhoto,i*400);toast('Saving 10 photos, 0.4 s apart')};
 
 
-let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],ambVotes=[],accArmed=true,lastAmbSent=0,ambCursor=0,ambActiveSent=false,ambLastMiss=0,accPending=false,ambPending=false,aiBanTo=null,accBannerShown=false,accRetryAt=0,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
+let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],ambVotes=[],accArmed=true,lastAmbSent=0,ambCursor=0,ambActiveSent=false,ambLastMiss=0,accPending=false,ambPending=false,aiBanTo=null,accBannerShown=false,accRetryAt=0,accLastHit=0,accContact=false,ambRetryAt=0,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
 function aiMsg(t,state){$('aiSt').textContent=t;$('aiPill').textContent='AI: '+(state||'loading');$('aiPill').className='pill '+(state==='running'?'ok':(state==='error'?'bad':''))}
 function makeBars(names){$('aiBars').innerHTML=names.map((l,i)=>'<span class="n">'+esc(l)+'</span><span class="b"><i id="bar'+i+'"></i></span><span class="v" id="val'+i+'">0%</span>').join('')}
 function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.transform='scaleX('+f.toFixed(3)+')';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
@@ -668,6 +679,12 @@ function push(a,v){a.push(v);if(a.length>cfg.win)a.shift()}
 function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
   push(hAcc,accHit);
   const nA=hAcc.filter(Boolean).length,t=Date.now();
+  // Re-arm from the contact event, not from a per-frame "no hit" sample: the
+  // event stays open while the detection lingers and closes 1.5 s after the
+  // last hit, so a retry backoff is not cancelled every frame.
+  const accIn=accNow||nA>0;
+  if(accIn){accContact=true;accLastHit=t}
+  else if(accContact&&t-accLastHit>1500){accContact=false;accArmed=true;accBannerShown=false;accRetryAt=0}
   if(nA>=cfg.acc&&accArmed&&!accPending&&t>=accRetryAt){
     accPending=true;
     // Show the banner once per contact event: a failed admin call must not
@@ -679,20 +696,29 @@ function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
     }
     admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accPending=false;accArmed=false;setTimeout(poll,150)}).catch(()=>{accPending=false;accRetryAt=t+3000});
   }
-  if(nA===0&&!accNow){accArmed=true;accBannerShown=false;accRetryAt=0}
-  if(ambFreshHit){ambVotes=ambVotes.filter(v=>t-v<5000);ambVotes.push(t)}
-  if(ambVotes.length>=cfg.amb&&t-lastAmbSent>1000&&!ambPending){
+  ambVotes=ambVotes.filter(v=>t-v<5000);
+  if(ambFreshHit)ambVotes.push(t);
+  else if(!ambHit&&ambVotes.length&&t-ambVotes[ambVotes.length-1]>2000)ambVotes=[];
+  // Only a recent hit may send: the 5 s vote window alone would re-send for a
+  // stale sighting. Clear the votes on send and back off after a failure (the
+  // corridor cap answers 409), instead of resetting lastAmbSent and retrying
+  // every frame.
+  const ambRecent=ambVotes.length>0&&t-ambVotes[ambVotes.length-1]<=1000;
+  if(ambRecent&&ambVotes.length>=cfg.amb&&t-lastAmbSent>1000&&t>=ambRetryAt&&!ambPending){
     ambPending=true;
     lastAmbSent=t;
-    admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;ambLastMiss=0;setTimeout(poll,150)}).catch(()=>{ambPending=false;lastAmbSent=0});
+    ambVotes=[];
+    admin('/api/amb',false).then(()=>{ambPending=false;ambActiveSent=true;ambLastMiss=0;ambRetryAt=0;setTimeout(poll,150)}).catch(()=>{ambPending=false;ambRetryAt=t+5000});
   }
   // A4: never call /api/ambclear from the client; it would reset the server's corridor cap.
   if(ambActiveSent&&!ambHit){if(!ambLastMiss)ambLastMiss=t;if(t-ambLastMiss>=10000){ambActiveSent=false;ambLastMiss=0;ambVotes=[]}}
   else if(ambHit)ambLastMiss=0;
 }
-let aiStarting=false;
+let aiStarting=false,preRunning=false,preBusy=false,tmRunning=false,tmBusy=false;
 async function startAI(){
-  if(aiStarting||det||tm)return;
+  // Guard on a running loop, not on the model objects: a partial start (COCO
+  // loaded, MobileNet failed) leaves det set and must still be retried.
+  if(aiStarting||preRunning||tmRunning)return;
   aiStarting=true;
   let savedUrl='';try{savedUrl=localStorage.getItem('modelUrl')||''}catch(e){}
   const url=MODEL_URL||savedUrl||'';
@@ -700,6 +726,7 @@ async function startAI(){
   catch(e){
     console.log(e);
     aiFails++;
+    det=null;mob=null;tm=null;  // drop half-loaded models so the retry starts clean
     aiMsg('Could not start the AI (no internet?). Retrying.','error');
     later('aiStart',startAI,AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails))));
   }
@@ -709,15 +736,15 @@ $('bLoadU').onclick=()=>{const u=$('inM').value.trim();if(!u){toast('Paste the m
 $('bPre').onclick=()=>{try{localStorage.removeItem('modelUrl')}catch(e){}location.reload()};
 
 
-let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0,aiFails=0;const pairState=new Map();
+let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0,aiFails=0,mobRetryAt=0,mobFails=0;const pairState=new Map();
 async function startPre(){
   aiMsg('Loading pre-trained AI (internet needed the first time)...');
   if(!window.tf)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
   if(!window.cocoSsd)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
   if(!window.mobilenet)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
   aiMsg('Loading models...');
-  if(!det)det=await cocoSsd.load({base:'mobilenet_v2'});
-  if(!mob)mob=await mobilenet.load({version:2,alpha:1.0});
+  if(!det)det=await withTimeout(cocoSsd.load({base:'mobilenet_v2'}),20000);
+  if(!mob)mob=await withTimeout(mobilenet.load({version:2,alpha:1.0}),20000);
   makeBars(['Ambulance','Accident']);
   aiMsg('Pre-trained AI watching the road.','running');
   preLoop();
@@ -751,7 +778,7 @@ function updateTracks(ds){
   for(let di=0;di<ds.length;di++){
     const d=ds[di];const cx0=d.bbox[0]+d.bbox[2]/2,cy0=d.bbox[1]+d.bbox[3]/2;
     let best=assign.has(di)?tracks[assign.get(di)]:null;
-    if(!best){best={id:nextId++,age:0,miss:0,speed:0,moved:0,amb:0,ambAt:0,flipCnt:0,vx:0,vy:0,still:0,ts:nowT};tracks.push(best)}
+    if(!best){best={id:nextId++,miss:0,speed:0,moved:0,amb:0,ambAt:0,flipCnt:0,vx:0,vy:0,still:0,ts:nowT};tracks.push(best)}
     else{
       const dt=Math.min(2,Math.max(0.05,(nowT-(best.ts||nowT))/1000));
       const sp=Math.hypot(cx0-best.cx,cy0-best.cy)/dt;
@@ -759,7 +786,7 @@ function updateTracks(ds){
       best.still=sp<15?(best.still||0)+dt:0;
       best.vx=.6*(best.vx||0)+.4*((cx0-best.cx)/dt);best.vy=.6*(best.vy||0)+.4*((cy0-best.cy)/dt);
     }
-    best.ts=nowT;best.cx=cx0;best.cy=cy0;best.bbox=d.bbox;best.cls=d.class;best.matched=true;best.miss=0;best.age++;
+    best.ts=nowT;best.cx=cx0;best.cy=cy0;best.bbox=d.bbox;best.cls=d.class;best.matched=true;best.miss=0;
   }
   for(const t of tracks)if(!t.matched)t.miss++;
   tracks=tracks.filter(t=>t.miss<=6);
@@ -782,12 +809,19 @@ function cropOf(src,b){
   cropCv.getContext('2d').drawImage(src,x,y,Math.max(8,w),Math.max(8,h),0,0,224,224);return cropCv;
 }
 const ambOf=r=>r.reduce((m,x)=>/ambulance/i.test(x.className)?Math.max(m,x.probability):m,0);
+const mobBackoff=e=>{
+  if(e&&e.message==='ai timeout'){mobFails=Math.min(4,mobFails+1);mobRetryAt=Date.now()+2000*Math.pow(2,mobFails-1)}
+  else if(!e||e.message!=='busy')console.log(e);
+};
 const approachVel=(a,b)=>{
   const dx=a.cx-b.cx,dy=a.cy-b.cy,d=Math.hypot(dx,dy)||1;
   return ((a.vx-b.vx)*dx+(a.vy-b.vy)*dy)/d;
 };
 async function preLoop(){
-  if(document.hidden)return;
+  if(document.hidden){preRunning=false;return}
+  if(!det||!mob){preRunning=false;return}
+  if(preBusy)return;
+  preBusy=true;preRunning=true;
   const snap=frameSnap;let delay=AI_MS,pinned=null;
   try{
     if(!snap||snap.fid===lastAiFid)return;
@@ -838,18 +872,19 @@ async function preLoop(){
     const why=flip>=FLIP_NEED&&ov<OVERLAP?'AI: vehicle overturned':'AI: vehicles collided';
 
     ambIter++;let ambS=0,ambFresh=0;
-    if(ambIter%2===0&&!busy.mob){
-      try{ambFresh=ambOf(await runBusy('mob',()=>mob.classify(colorFrame(snap.bmp)),8000))}catch(e){if(e.message!=='busy')console.log(e)}
+    if(ambIter%2===0&&!busy.mob&&Date.now()>=mobRetryAt){
+      try{ambFresh=ambOf(await runBusy('mob',()=>mob.classify(colorFrame(snap.bmp)),8000));mobFails=0;mobRetryAt=0}catch(e){mobBackoff(e)}
     }
     cur.forEach(t=>{if(now-(t.ambAt||0)>3000)t.amb=0;else t.amb=(t.amb||0)*0.5});
-    if(cur.length&&!busy.mob){
+    if(cur.length&&!busy.mob&&Date.now()>=mobRetryAt){
       let done=0;
       for(let k2=0;k2<Math.min(3,cur.length);k2++){
+        if(Date.now()<mobRetryAt)break;
         const t=cur[(ambCursor+k2)%cur.length];
         try{
           const p=ambOf(await runBusy('mob',()=>mob.classify(cropOf(snap.bmp,t.bbox)),8000));
-          t.ambAt=now;t.amb=p;done++;if(p>ambFresh)ambFresh=p;
-        }catch(e){if(e.message!=='busy')console.log(e)}
+          t.ambAt=now;t.amb=p;done++;if(p>ambFresh)ambFresh=p;mobFails=0;mobRetryAt=0;
+        }catch(e){mobBackoff(e)}
       }
       ambCursor=(ambCursor+done)%cur.length;
     }
@@ -865,18 +900,18 @@ async function preLoop(){
   }catch(e){
     console.log(e);
     if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
-  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}if(!document.hidden)later('pre',preLoop,delay)}
+  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}preBusy=false;if(!document.hidden)later('pre',preLoop,delay);else preRunning=false}
 }
 
 
 async function loadTM(src){
   cfg={win:TM_WIN,acc:TM_ACC,amb:TM_AMB};
   aiMsg('Loading AI libraries (internet needed the first time)...');
-  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js');
-  await loadScript('https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js');
+  if(!window.tf)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js');
+  if(!window.tmImage)await loadScript('https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js');
   aiMsg('Loading model...');
   const b=src.endsWith('/')?src:src+'/';
-  tm=await tmImage.load(b+'model.json',b+'metadata.json');
+  tm=await withTimeout(tmImage.load(b+'model.json',b+'metadata.json'),20000);
   labels=tm.getClassLabels();
   const negLabel=/^no\b|\bnot\b|\bnormal\b|\bclear\b|\bsafe\b/i;
   const pickLabel=re=>{
@@ -892,7 +927,10 @@ async function loadTM(src){
   tmLoop();
 }
 async function tmLoop(){
-  if(document.hidden)return;
+  if(document.hidden){tmRunning=false;return}
+  if(!tm){tmRunning=false;return}
+  if(tmBusy)return;
+  tmBusy=true;tmRunning=true;
   const snap=frameSnap;let delay=AI_MS,pinned=null;
   try{
     if(!snap||snap.fid===lastTmFid)return;
@@ -909,11 +947,11 @@ async function tmLoop(){
   }catch(e){
     console.log(e);
     if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
-  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}if(!document.hidden)later('tm',tmLoop,delay)}
+  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}tmBusy=false;if(!document.hidden)later('tm',tmLoop,delay);else tmRunning=false}
 }
 
 
-let ocrOn=false,ocrEnabled=true,ocrStarting=false,worker=null,seenTs={},ocrReadIds=new Set(),ocrRectIdx=0,ocrFailStreak=0,ocrSent=0,ocrFailed=0,ocrLast='';
+let ocrOn=false,ocrEnabled=true,ocrStarting=false,worker=null,seenTs={},ocrReadIds=new Set(),ocrRectIdx=0,ocrFailStreak=0,ocrSent=0,ocrFailed=0,ocrLast='',ocrPsm='7',ocrRebuild=false;
 
 const PLATE_RE=/^(?:[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})$/;
 const PLATE_FIX={O:'0',0:'O',I:'1',1:'I',S:'5',5:'S',B:'8',8:'B'};
@@ -961,23 +999,34 @@ function ocrStatus(note){
 async function startOCR(){
   if(!ocrEnabled||ocrOn||ocrStarting)return;
   if(!zone&&!overlay.length)return;
+  // Never build or reconfigure the worker while a recognize is in flight.
+  if(busy.ocr){later('ocrStart',startOCR,300);return}
   ocrStarting=true;
   try{
     $('ocrSt').textContent='Loading number reader (internet needed the first time)...';
     if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
     if(!ocrEnabled)return;   // the toggle may have changed while we awaited
-    if(!worker)worker=await Tesseract.createWorker('eng');
+    if(!worker)worker=await withTimeout(Tesseract.createWorker('eng'),20000);
     if(!ocrEnabled)return;
-    await worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',tessedit_pageseg_mode:'7'});
+    await withTimeout(worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',tessedit_pageseg_mode:'7'}),5000);
+    ocrPsm='7';
     if(!ocrEnabled)return;
     ocrOn=true;setOcrUi();
     $('ocrSt').textContent='Reading number plates. Keep this tab open.';
     ocrLoop();
   }catch(err){
+    // A dead worker must not stay referenced, or every retry reuses it.
+    try{if(worker)worker.terminate()}catch(x){}
+    worker=null;ocrPsm='7';ocrOn=false;
     ocrEnabled=false;setOcrUi();
     const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}
     $('ocrSt').textContent='Could not start the number reader (no internet?). Use "Simulate sighting" instead.';
-  }finally{ocrStarting=false}
+  }finally{
+    ocrStarting=false;
+    // A wedged recognize asks for a rebuild while this start is still in
+    // flight; run it now that ocrStarting is clear instead of dropping it.
+    if(ocrRebuild){ocrRebuild=false;startOCR()}
+  }
 }
 let JOINPX=4;
 try{const v=parseFloat(localStorage.getItem('join'));if(v>=0&&v<=8)JOINPX=v}catch(e){}
@@ -1038,13 +1087,15 @@ function trusted(n,frameId,conf){
   return new Set(recent.map(r=>r.f)).size>=READ_VOTES;
 }
 // hPlate only confirms a plate after CONFIRM_READS=2 reads that are >=400 ms
-// apart and no more than 3 s apart, so a single request per plate can never
-// confirm. Send each trusted plate twice, 450 ms apart; seenTs keeps the pair
-// from repeating for 10 s.
+// apart and no more than 6 s apart, so a single request per plate can never
+// confirm. Send each trusted plate twice, 450 ms apart, without waiting for the
+// first response: the admin queue is serial, so awaiting it would push the
+// second read far past the firmware's 6 s window. seenTs keeps the pair from
+// repeating for 10 s.
 async function reportPlate(n){
   const u='/api/plate?n='+encodeURIComponent(n);
-  await admin(u,false);
-  await new Promise(r=>setTimeout(r,450));
+  const second=new Promise((ok,no)=>setTimeout(()=>admin(u,false).then(ok,no),450));
+  second.catch(()=>{});   // the second read is best-effort
   await admin(u,false);
 }
 async function ocrLoop(){
@@ -1061,10 +1112,16 @@ async function ocrLoop(){
         if(r[2]>=8&&r[3]>=8&&!busy.ocr){
           const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
           if(base){
-            const res=await runBusy('ocr',()=>worker.recognize(base),15000,()=>{
+            // A zone is one plate line; a whole-vehicle crop is sparse text.
+            const psm=r[5]==='zone'?'7':'11';
+            const res=await runBusy('ocr',async()=>{
+              if(psm!==ocrPsm){await worker.setParameters({tessedit_pageseg_mode:psm});ocrPsm=psm}
+              return worker.recognize(base);
+            },15000,()=>{
               // Tesseract can wedge on a bad crop: drop it so startOCR builds a fresh worker.
               try{if(worker)worker.terminate()}catch(x){}
-              worker=null;ocrOn=false;setOcrUi();startOCR();
+              worker=null;ocrPsm='7';ocrOn=false;setOcrUi();
+              if(ocrStarting)ocrRebuild=true;else startOCR();
             });
             if(!ocrOn)return;
             ocrFailStreak=0;
@@ -1072,7 +1129,6 @@ async function ocrLoop(){
             const words=hasWords?res.data.words.filter(w=>w.confidence!=null&&w.confidence>=40).map(w=>w.text).join(' '):'';
             const conf=hasWords?res.data.words.reduce((a,w)=>a+(w.confidence||0),0)/Math.max(1,res.data.words.length):(res.data.confidence||0);
             const found=findPlates(hasWords?words:res.data.text);
-            if(found.length&&r[5]!=='zone')ocrReadIds.add(r[5]);
             const alive=new Set(tracks.map(t=>t.id));
             for(const id of ocrReadIds)if(!alive.has(id))ocrReadIds.delete(id);
             for(const n of found){
@@ -1080,7 +1136,14 @@ async function ocrLoop(){
               if(!trusted(n,fid,conf))continue;
               if(seenTs[n]&&t-seenTs[n]<=10000)continue;
               seenTs[n]=t;
-              try{await reportPlate(n);ocrSent++;ocrLast=n;ocrStatus('Plate reported')}
+              try{
+                await reportPlate(n);ocrSent++;ocrLast=n;
+                // One read per track only after a trusted report: adding it
+                // before the gate left a track with a single vote, so OCR
+                // could never confirm without a zone.
+                if(r[5]!=='zone')ocrReadIds.add(r[5]);
+                ocrStatus('Plate reported');
+              }
               catch(e){delete seenTs[n];ocrFailed++;ocrStatus(e.message==='nopin'||e.message==='pin'?'PIN needed':'Send failed')}
             }
           }
@@ -1097,8 +1160,8 @@ async function ocrLoop(){
 
 function pollTick(){poll();later('poll',pollTick,800)}
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){clearTimers();stopClip();sirenTimers.forEach(clearTimeout);sirenTimers=[]}
-  else{pollTick();frame();if(det)preLoop();if(tm)tmLoop();if(!det&&!tm)startAI();if(ocrOn)ocrLoop();startOCR()}
+  if(document.hidden){clearTimers();stopClip();sirenTimers.forEach(clearTimeout);sirenTimers=[];preRunning=false;tmRunning=false}
+  else{pollTick();frame();if(tm)tmLoop();else if(det&&mob)preLoop();else startAI();if(ocrOn)ocrLoop();startOCR()}
 });
 window.addEventListener('pagehide',e=>{
   if(e.persisted)return;
@@ -1108,6 +1171,7 @@ window.addEventListener('pagehide',e=>{
   const lb=lastBmp;lastBmp=null;bmpPins.clear();encPins.clear();releaseBmp(lb);
   ring=[];clipFrames=null;
 });
-setOcrUi();pollTick();frame();startAI();
+setOcrUi();
+if(!document.hidden){pollTick();frame();startAI()}
 </script></body></html>
 )rawliteral";
