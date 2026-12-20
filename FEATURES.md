@@ -34,6 +34,12 @@ firmware/esp32_cam/config.h.example
 firmware/controller/controller.ino ESP8266 controller firmware
 firmware/controller/config.h(.example)
 tools/test_crosswatch.py           local smoke/invariant tests (25 checks)
+tools/make_preview.py              generates preview_grid.html from page.h
+tools/check_preview_scripts.py      syntax-checks every inline preview script
+tools/extract_page.py              extracts the dashboard HTML for linting
+preview_grid.html                  Grid dashboard preview with a simulated junction
+preview_styles.html                14 small UI style samples
+docs/images/grid-dashboard.png     screenshot used in the pull requests
 .github/workflows/compile.yml      GitHub Actions: JS check + both board compiles
 README.md / LICENSE / FEATURES.md
 ```
@@ -154,13 +160,13 @@ README.md / LICENSE / FEATURES.md
   min-area overlap fired on normal crossing traffic; overturn flip heuristic tightened
   (ratio 0.5, speed <10 px/s, 8 frames).
 - Ambulance scoring decays and expires by timestamp; crop classification round-robins
-  with the cursor advancing in `finally`; full-frame classify runs on alternate iterations.
+  with the cursor advancing by the crops actually completed; full-frame classify runs on alternate iterations.
 - OCR: Tesseract word-confidence filtering (≥40, null rejected), strict plate shape
-  (`[A-Z]{1,3}\d{1,3}[A-Z]{0,3}\d{2,5}`), token-combination candidates with containment
+  (`^(?:[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})$` after O/0, I/1, S/5, B/8 correction), token-combination candidates with containment
   suppression, votes counted by distinct camera frames, PSM assigned only after a
   successful parameter change, exponential backoff + stop after repeated fatal errors,
   sane 10 s resend throttle.
-- Canvas reuse (detect/crop/prep/invert persistent, prep pixel cap), settings dirty-flag
+- Canvas reuse (detect/crop/prep persistent, inversion in place on ImageData, prep pixel cap), settings dirty-flag
   protection, per-type resolve buttons, evidence retry-until-success with superseded-fetch
   abort and stale-photo clearing, clip bitmap lifetime fixes + hidden-tab pause, CSV log
   export, evidence download, health pills, location clear button.
@@ -192,8 +198,9 @@ What changed:
   `/evidence.jpg` all require the PIN header; the controller's `/api/s` requires the
   separate token header (token-only, no PIN fallthrough).
 - Secret quality is **enforced at boot**, not just warned: PIN ≥ 6 chars, token ≥ 16,
-  AP password 8–63 chars, and empty/example-placeholder values (`CHANGE_ME…`,
-  `change-me…`, any case) are refused — auth returns 503 and, for the AP password, the
+  AP password 8–63 chars, and empty/example-placeholder values are refused (the
+  ESP32 rejects any case of `CHANGE_ME`/`change-me`; the controller rejects the exact
+  uppercase placeholder) — auth returns 503 and, for the AP password, the
   access point **does not start at all** rather than broadcasting a published password.
   Filled `config.h` files are git-ignored; committed templates contain placeholders
   that fail closed; a local test asserts that the values in `config.h` never appear in
