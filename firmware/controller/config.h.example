@@ -15,10 +15,21 @@
 #define CW_HOST         "192.168.4.1"
 #define CW_CTL_TOKEN    "CHANGE_ME_SHARED_TOKEN"
 
-// Optional drive/wiring overrides (the sketch has the same defaults):
+// Optional drive/wiring overrides. Guarded so they can be pre-defined (build
+// flags) or edited here; the sketch keeps the same #ifndef fallbacks.
+// ALL_RED_MS holds RED before a new GREEN and is clamped below the 3 s
+// minimum green, so a large value can never swallow a whole GREEN phase.
+#ifndef RELAY_ACTIVE_LOW
 #define RELAY_ACTIVE_LOW 1
+#endif
+#ifndef RELAY_OPEN_DRAIN
 #define RELAY_OPEN_DRAIN 0
+#endif
+#ifndef BUZZER_ACTIVE
 #define BUZZER_ACTIVE    1
+#endif
+#ifndef ALL_RED_MS
 #define ALL_RED_MS       1500
+#endif
 // #define BOOT_SELFTEST 1    // opt-in lamp test at boot (flashes GREEN)
 // #define CW_HAVE_TONE  1    // only if your core provides tone() for a passive buzzer

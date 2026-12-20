@@ -1,10 +1,18 @@
 // CrossWatch - traffic signal controller (ESP8266)
 // Red/green only (no yellow lamp on this build). Failsafe: if the camera
-// link is lost the light keeps cycling on its own; an accident hold stays
-// latched on steady red until the camera confirms "clear" 3 polls in a row
-// (or 120 s with no successful poll at all - dead-camera escape). The latch
-// survives a reset through RTC memory so an accident hold cannot be lost by
-// a power blip or watchdog reset.
+// link is lost the light keeps cycling on its own. An accident hold stays
+// latched on steady RED until the camera confirms "clear" 3 polls in a row,
+// or a bounded escape fires:
+//   - dead camera:  ACC_ESCAPE_MS with no successful poll at all;
+//   - blind camera: ACC_ESCAPE_MS since the last poll that reported camOk=1
+//     (a camera that answers but cannot see must not pin the hold forever).
+// Clear polls only count from a camera that reports camOk=1.
+// The latch survives watchdog/software resets through RTC memory, NOT a
+// power loss, and the clear-poll count restarts at zero after a restore.
+// Link loss clears the camera flags including mute, so a stale mute can
+// never silence the local alarm. All-red clearance is part of the RED phase
+// (clamped below the minimum green), so GREEN is never reported or
+// energized while the RED lamp is still on.
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
 #include <Esp.h>
@@ -28,7 +36,8 @@
 #define PIN_GRN  D0
 #define PIN_BUZ  D5
 
-// Wiring/drive defaults: override from config.h when the board differs.
+// Wiring/drive fallbacks: config.h is the place to set these (see
+// config.h.example); the #ifndef defaults keep an older config.h compiling.
 // Push-pull is the default so an OFF relay input is actively driven and can
 // never float. Open-drain OFF releases the pin (needs board pull-ups; GPIO16
 // /D0 has no internal pull-up on ESP8266).
@@ -52,6 +61,8 @@
 // intervals so a slow poll cannot make the link look dead.
 #define DEF_GREEN_MS   15000UL
 #define DEF_RED_MS     15000UL
+#define MIN_GREEN_MS    3000UL   // protocol floor; all-red is clamped below it
+#define MAX_PHASE_MS  120000UL   // protocol ceiling for green/red
 #define AMB_HOLD_MS     5000UL
 #define AMB_MAX_MS     60000UL
 #define ACC_ESCAPE_MS 120000UL
@@ -64,6 +75,7 @@
 #define POLL_READ_MS     500UL
 #define POLL_TOTAL_MS   1800UL  // hard cap for the whole poll; above the stage sum
 #define RESP_MAX         512
+#define HDR_MAX          512   // response header cap (was 255)
 #define BOOT_HOLD_MS   15000UL  // RED until first poll or this timeout
 #define RELAY_DEAD_MS     10UL
 #define DRAW_MIN_MS      200UL  // OLED redraw cap: 5 Hz
@@ -91,9 +103,11 @@ bool     haveOk = false;
 bool     ambBlocked = false;
 bool     tokenOk = true;
 uint8_t  accClearPolls = 0, ambClearPolls = 0;
-uint32_t lastOk = 0, lastPoll = 0, ambHoldUntil = 0, pollInterval = POLL_OK_MS;
+uint32_t lastPoll = 0, linkDeadline = 0, ambHoldUntil = 0, pollInterval = POLL_OK_MS;
+uint32_t lastCamOk = 0;              // last validated poll that reported camOk=1
+bool     haveCamOk = false;          // ... and whether one ever happened
 uint32_t accRedDwellUntil = 0;
-uint32_t ambWindowStart = 0, ambLastExit = 0;
+uint32_t ambWindowUntil = 0, ambLastExit = 0;   // window end, not start
 uint32_t bootAt = 0;
 bool     bootHold = true;
 bool     ambSurviveAcc = false;
@@ -112,15 +126,16 @@ void rtcSaveLatch(bool latched) {
   RtcLatch st;
   st.magic = RTC_MAGIC;
   st.latched = latched ? 1 : 0;
-  st.clearPolls = accClearPolls;
-  ESP.rtcUserMemoryWrite(0, (uint32_t*)&st, sizeof(st));
+  st.clearPolls = 0;                 // clear evidence must not cross a reset
+  if (!ESP.rtcUserMemoryWrite(0, (uint32_t*)&st, sizeof(st)))
+    Serial.println("CW: RTC latch write failed");
 }
 
 bool rtcLoadLatch() {
   RtcLatch st = {0, 0, 0};
-  ESP.rtcUserMemoryRead(0, (uint32_t*)&st, sizeof(st));
+  if (!ESP.rtcUserMemoryRead(0, (uint32_t*)&st, sizeof(st))) return false;
   if (st.magic != RTC_MAGIC || !st.latched) return false;
-  accClearPolls = (st.clearPolls <= 3) ? (uint8_t)st.clearPolls : 0;
+  accClearPolls = 0;                 // 3 clear polls must be seen again after reset
   return true;
 }
 
@@ -147,6 +162,23 @@ void relayPin(uint8_t pin, bool on) {
   digitalWrite(pin, on ? RON : ROFF);              // set level before enabling
   pinMode(pin, OUTPUT);
 #endif
+}
+
+// ------------------------------------------------------------- time helpers
+// Wrap-safe one-shot deadline test. 0 means "not armed", and an expired
+// deadline is cleared so a stale nonzero value cannot look active again after
+// the 2^31 ms millis() wrap (the old buzzer-latches-on bug).
+bool deadlineActive(uint32_t& deadline, uint32_t now) {
+  if (!deadline) return false;
+  if ((int32_t)(deadline - now) > 0) return true;
+  deadline = 0;
+  return false;
+}
+
+// All-red clearance, clamped strictly below the shortest allowed green so it
+// can never consume a whole GREEN phase.
+uint32_t allRedMs() {
+  return ALL_RED_MS < MIN_GREEN_MS ? ALL_RED_MS : MIN_GREEN_MS - 1;
 }
 
 // ---------------------------------------------------------- light sequencing
@@ -177,17 +209,31 @@ void serviceLight(uint32_t now) {
 }
 
 void applyLight(uint32_t now) {
+  // Always evaluated: an expired deadline is retired here even while its
+  // consumer is idle, so it cannot re-arm after the 2^31 ms millis() wrap.
+  bool clearance = deadlineActive(allRedUntil, now);
   int8_t want;
   if (mode == M_ACC)      want = 1;
   else if (mode == M_AMB) want = 2;
   else                   want = (ph == PH_RED) ? 1 : 2;
   // All-red clearance: keep RED on before a GREEN is energized.
-  if (want == 2 && (int32_t)(allRedUntil - now) > 0) want = 1;
+  if (want == 2 && clearance) want = 1;
   setLight(want, now);
 }
 
+// Enter the all-red interval without restarting the RED phase: the red time
+// is already served, only the clearance is left. advancePhases() flips to
+// GREEN when it expires.
+void beginClearance(uint32_t now) {
+  allRedUntil = now + allRedMs();
+  ph = PH_RED;
+  phStart = now - curRedMs;
+}
+
 // -------------------------------------------------------------------- phases
-uint32_t phaseLen(Phase p) { return p == PH_GRN ? curGreenMs : curRedMs; }
+// RED includes the all-red clearance, so ph stays RED (and is reported RED)
+// until the lamp may actually turn GREEN.
+uint32_t phaseLen(Phase p) { return p == PH_GRN ? curGreenMs : curRedMs + allRedMs(); }
 Phase    nextPhase(Phase p) { return p == PH_GRN ? PH_RED : PH_GRN; }
 
 void gotoPhase(Phase p, uint32_t now) {
@@ -207,7 +253,9 @@ void advancePhases(uint32_t now) {
     flipped = true;
     if (++guard > 1000) { phStart = now; break; }   // resync after an absurd jump
   }
-  if (flipped && ph == PH_GRN) allRedUntil = now + ALL_RED_MS;
+  // Clearance is part of every RED phase. If a catch-up landed on GREEN, drop
+  // any leftover external clearance so it cannot force a spurious RED.
+  if (flipped && ph == PH_GRN) allRedUntil = 0;
 }
 
 // -------------------------------------------------------------------- buzzer
@@ -227,7 +275,7 @@ void buz(bool on) {
 }
 
 void updateBuzzer(uint32_t now) {
-  if ((int32_t)(chirpUntil - now) > 0) { buz(true); return; }
+  if (deadlineActive(chirpUntil, now)) { buz(true); return; }
   bool on = false;
   bool camLive = link && rCam;
   bool effAcc = (mode == M_ACC) || (camLive && rAcc);
@@ -306,8 +354,8 @@ bool parseState(const char* p, int len) {
     fl[k] = p[st[i]] == '1';
   }
   uint32_t gMs, rMs;
-  if (!parseFieldUint(p, st[6], en[6], gMs) || gMs < 3000 || gMs > 120000) return false;
-  if (!parseFieldUint(p, st[7], en[7], rMs) || rMs < 3000 || rMs > 120000) return false;
+  if (!parseFieldUint(p, st[6], en[6], gMs) || gMs < MIN_GREEN_MS || gMs > MAX_PHASE_MS) return false;
+  if (!parseFieldUint(p, st[7], en[7], rMs) || rMs < MIN_GREEN_MS || rMs > MAX_PHASE_MS) return false;
   // accId (field 9) is advisory only - never let it kill the poll.
 
   // Commit.
@@ -319,10 +367,13 @@ bool parseState(const char* p, int len) {
   if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
   if (ambClearPolls >= 3) ambBlocked = false;
   if (rCam) {
+    lastCamOk = now; haveCamOk = true;
     if (rAcc) accClearPolls = 0; else if (accClearPolls < 250) accClearPolls++;
     if (rAmb) ambHoldUntil = now + AMB_HOLD_MS;
+  } else {
+    accClearPolls = 0;              // a blind camera cannot confirm "clear"
   }
-  lastOk = now; haveOk = true; link = true;
+  haveOk = true; link = true; linkDeadline = now + LINK_TIMEOUT;
   return true;
 }
 
@@ -343,7 +394,12 @@ uint32_t stageDeadline(uint32_t budget, uint32_t totalDeadline) {
   return before(totalDeadline, d) ? totalDeadline : d;
 }
 
-void pollIdle() { updateBuzzer(millis()); delay(1); }
+void pollIdle() {
+  uint32_t now = millis();
+  serviceLight(now);     // finish a break-before-make even mid-poll
+  updateBuzzer(now);
+  delay(1);
+}
 
 bool startsWithCI(const char* s, const char* pre) {
   while (*pre) {
@@ -415,10 +471,15 @@ bool pollController() {
 
   uint32_t totalDeadline = millis() + POLL_TOTAL_MS;
 
-  // Resolve once, then only after repeated connect failures (no DNS per poll).
+  // Resolve only when needed: an IP literal never does DNS, and a hostname is
+  // resolved once, then only after repeated connect failures. The lookup is
+  // charged against totalDeadline - ESP8266 has no async DNS, so an overrunning
+  // lookup is treated as a failed poll (poll backoff applies) instead of
+  // quietly blowing the poll budget.
   if (!haveServerIp || connectFails >= 3) {
     IPAddress ip;
-    if (WiFi.hostByName(CW_HOST, ip)) { serverIp = ip; haveServerIp = true; connectFails = 0; }
+    bool resolved = ip.fromString(CW_HOST) || WiFi.hostByName(CW_HOST, ip);
+    if (resolved) { serverIp = ip; haveServerIp = true; connectFails = 0; }
     else if (!haveServerIp) { if (connectFails < 255) connectFails++; return false; }
   }
 
@@ -449,7 +510,7 @@ bool pollController() {
   if (sent != reqLen) { gClient.stop(); return false; }
 
   // Headers, byte-sliced under the header stage deadline.
-  char hdr[256];
+  char hdr[HDR_MAX];
   int hl = 0;
   bool hdrDone = false;
   uint32_t hDeadline = stageDeadline(POLL_HDR_MS, totalDeadline);
@@ -475,8 +536,9 @@ bool pollController() {
   int contentLen = -1;
   if (const char* cl = findHeader(h, "Content-Length")) {
     long v = strtol(cl, nullptr, 10);
+    if (v < 0) { gClient.stop(); return false; }   // malformed negative length
     if (v > 1000000L) v = 1000000L;
-    if (v >= 0) contentLen = (int)v;
+    contentLen = (int)v;
   }
   const char* te = findHeader(h, "Transfer-Encoding");
   bool chunked = te && containsCI(te, "chunked");
@@ -529,12 +591,15 @@ void enterMode(Mode m, uint32_t now) {
   if (from == M_AMB && m == M_ACC) ambSurviveAcc = true;
   if (from == M_AMB && m != M_AMB) ambLastExit = now;
   if (m == M_AMB && from != M_AMB) {
-    if (!ambWindowStart || ((int32_t)(now - ambLastExit) > 15000 && !ambSurviveAcc)) ambWindowStart = now;
+    if (!deadlineActive(ambWindowUntil, now) ||
+        ((int32_t)(now - ambLastExit) > 15000 && !ambSurviveAcc))
+      ambWindowUntil = now + AMB_MAX_MS;
     ambSurviveAcc = false;
   }
 
   if (m == M_ACC) {
     mode = m;
+    accRedDwellUntil = 0;          // dwell only applies right after leaving ACC
     rtcSaveLatch(true);
     gotoPhase(PH_RED, now);
     return;
@@ -549,7 +614,7 @@ void enterMode(Mode m, uint32_t now) {
   }
   mode = m;
   if (m == M_AMB) {
-    if (lastLight == 1) allRedUntil = now + ALL_RED_MS;
+    if (lastLight == 1) allRedUntil = now + allRedMs();
     gotoPhase(PH_GRN, now);
   } else {
     gotoPhase(PH_RED, now);
@@ -635,17 +700,23 @@ void setup() {
   digitalWrite(PIN_BUZ, LOW);
 
   // Restore the accident latch BEFORE any relay is touched.
-  if (rtcLoadLatch()) mode = M_ACC;
+  bool latchRestored = rtcLoadLatch();
+  if (latchRestored) mode = M_ACC;
 
-  // Safe state first: both relays off, then RED. No green self-test.
+  // Safe state first: both relays off, then RED.
   relayPin(PIN_RED, false);
   relayPin(PIN_GRN, false);
   setLight(1, millis());
   serviceLight(millis());
 
 #if BOOT_SELFTEST
-  setLight(2, millis()); delay(RELAY_DEAD_MS + 1); serviceLight(millis()); delay(250);
-  setLight(1, millis()); delay(RELAY_DEAD_MS + 1); serviceLight(millis()); delay(250);
+  // Never flash GREEN over a restored accident latch: the hold stays RED.
+  if (!latchRestored) {
+    setLight(2, millis()); delay(RELAY_DEAD_MS + 1); serviceLight(millis()); delay(250);
+  }
+  if (lastLight != 1) {
+    setLight(1, millis()); delay(RELAY_DEAD_MS + 1); serviceLight(millis()); delay(250);
+  }
 #endif
 
   Wire.begin(D2, D1);
@@ -693,21 +764,26 @@ void loop() {
     now = millis();
   }
 
-  link = haveOk && (int32_t)(now - lastOk) < (int32_t)LINK_TIMEOUT;
-  if (!link) { rAmb = rAcc = rStl = false; rMute = false; }
+  link = deadlineActive(linkDeadline, now);
+  // Link loss drops every camera flag, including mute: a stale mute must not
+  // silence the local alarm when the camera can no longer be heard.
+  if (!link) { rAmb = rAcc = rStl = false; rMute = false; ambHoldUntil = 0; }
   bool camLive = link && rCam;
+  // Evaluated every pass so an expired hold is retired, not just when AMB runs.
+  bool ambHold = deadlineActive(ambHoldUntil, now);
 
   // Expire the ambulance window 15 s after the last AMB exit (not while an
   // accident survives it).
-  if (mode != M_AMB && mode != M_ACC && ambWindowStart &&
-      (int32_t)(now - ambLastExit) > 15000) ambWindowStart = 0;
+  if (mode != M_AMB && mode != M_ACC && ambWindowUntil &&
+      (int32_t)(now - ambLastExit) > 15000) ambWindowUntil = 0;
 
   // Boot hold: RED until the first successful poll or a bounded timeout.
-  // Never release it into GREEN while a post-accident RED dwell is pending.
-  if (bootHold && mode == M_NORMAL && (int32_t)(accRedDwellUntil - now) <= 0) {
+  // Release keeps RED for the all-red clearance; advancePhases() then starts
+  // GREEN. Never release while a post-accident RED dwell is pending.
+  if (bootHold && mode == M_NORMAL && !deadlineActive(accRedDwellUntil, now)) {
     if (haveOk || (int32_t)(now - bootAt) >= (int32_t)BOOT_HOLD_MS) {
       bootHold = false;
-      gotoPhase(PH_GRN, now);
+      beginClearance(now);
     }
   }
 
@@ -715,10 +791,10 @@ void loop() {
   Mode want;
   if (mode == M_ACC && accClearPolls < 3)                       want = M_ACC;
   else if (camLive && rAcc)                                     want = M_ACC;
-  else if ((int32_t)(accRedDwellUntil - now) > 0)               want = M_NORMAL;
+  else if (deadlineActive(accRedDwellUntil, now))               want = M_NORMAL;
   else if (ambBlocked)                                          want = M_NORMAL;
   else if (camLive && rAmb)                                     want = M_AMB;
-  else if (mode == M_AMB && link && (int32_t)(ambHoldUntil - now) > 0) want = M_AMB;
+  else if (mode == M_AMB && link && ambHold)                    want = M_AMB;
   else                                                          want = M_NORMAL;
   enterMode(want, now);
 
@@ -728,17 +804,22 @@ void loop() {
       else          advancePhases(now);
       break;
     case M_AMB:
-      ph = PH_GRN;
-      if (ambWindowStart && (int32_t)(now - ambWindowStart) > (int32_t)AMB_MAX_MS) {
+      // Hold the reported phase RED until any clearance finishes, so `l`/`t`
+      // never claim GREEN while the RED lamp is on.
+      ph = deadlineActive(allRedUntil, now) ? PH_RED : PH_GRN;
+      if (ambWindowUntil && !deadlineActive(ambWindowUntil, now)) {
         ambBlocked = true;
         ambLastExit = now;
         enterMode(M_NORMAL, now);
       }
       break;
     case M_ACC: {
-      // Dead-camera escape is keyed to a successful poll, not camera ok.
-      uint32_t ref = haveOk ? lastOk : bootAt;
-      if ((int32_t)(now - ref) > (int32_t)ACC_ESCAPE_MS) enterMode(M_NORMAL, now);
+      // Camera-blind escape: measured from the last poll that reported
+      // camOk=1 (or boot if it never did), so a camera that answers but is
+      // blind cannot pin the hold. A dead link hits the same bound.
+      uint32_t ref = haveCamOk ? lastCamOk : bootAt;
+      uint32_t blindUntil = ref + ACC_ESCAPE_MS;
+      if (!deadlineActive(blindUntil, now)) enterMode(M_NORMAL, now);
       break;
     }
   }
