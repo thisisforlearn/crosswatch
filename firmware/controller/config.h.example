@@ -1,10 +1,11 @@
 #pragma once
 // CrossWatch controller (ESP8266) configuration template.
-// Relay drive note: the sketch uses open-drain active-low drive (OFF = pin
-// INPUT). That requires pull-ups to 3.3 V on the relay board inputs —
-// especially for GREEN on D0/GPIO16, which has no internal pull-up option.
-// If your relay board has no pull-ups, switch RELAY_OPEN_DRAIN to 0 in
-// controller.ino (push-pull drive) instead. No wiring change either way.
+// Relay drive: push-pull by default (RELAY_OPEN_DRAIN 0), so an OFF relay
+// input is actively driven to its inactive level and never floats.
+// RELAY_OPEN_DRAIN 1 releases the pin for OFF instead and relies on pull-ups
+// on the relay board input: ESP8266 GPIO16 (D0, GREEN here) has NO internal
+// pull-up, so open-drain needs an external pull-up on that channel.
+// ALL_RED_MS holds RED before a new GREEN is energized (0 disables).
 // Copy to config.h (git-ignored). CW_AP_* and CW_CTL_TOKEN must match the
 // ESP32-CAM config.h exactly. Never commit a filled config.h.
 // Display: 1 = SH1106 panel, 0 = SSD1306 panel (sketch branches on the value).
@@ -13,3 +14,22 @@
 #define CW_AP_PASS      "CHANGE_ME_AP_PASSWORD"
 #define CW_HOST         "192.168.4.1"
 #define CW_CTL_TOKEN    "CHANGE_ME_SHARED_TOKEN"
+
+// Optional drive/wiring overrides. Guarded so they can be pre-defined (build
+// flags) or edited here; the sketch keeps the same #ifndef fallbacks.
+// ALL_RED_MS holds RED before a new GREEN and is clamped below the 3 s
+// minimum green, so a large value can never swallow a whole GREEN phase.
+#ifndef RELAY_ACTIVE_LOW
+#define RELAY_ACTIVE_LOW 1
+#endif
+#ifndef RELAY_OPEN_DRAIN
+#define RELAY_OPEN_DRAIN 0
+#endif
+#ifndef BUZZER_ACTIVE
+#define BUZZER_ACTIVE    1
+#endif
+#ifndef ALL_RED_MS
+#define ALL_RED_MS       1500
+#endif
+// #define BOOT_SELFTEST 1    // opt-in lamp test at boot (flashes GREEN)
+// #define CW_HAVE_TONE  1    // only if your core provides tone() for a passive buzzer
