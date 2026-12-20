@@ -364,9 +364,9 @@ bool parseState(const char* p, int len) {
   copyField(rIp, sizeof(rIp), p, st[4], en[4]);
   pendGreenMs = gMs; pendRedMs = rMs;
   uint32_t now = millis();
-  if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
-  if (ambClearPolls >= 3) ambBlocked = false;
   if (rCam) {
+    if (rAmb) ambClearPolls = 0; else if (ambClearPolls < 250) ambClearPolls++;
+    if (ambClearPolls >= 3) ambBlocked = false;
     lastCamOk = now; haveCamOk = true;
     if (rAcc) accClearPolls = 0; else if (accClearPolls < 250) accClearPolls++;
     if (rAmb) ambHoldUntil = now + AMB_HOLD_MS;
@@ -757,7 +757,10 @@ void loop() {
   wifiWasUp = wifiUp;
 
   // Poll before the state decisions so fresh flags apply in this pass.
-  if (wifiUp && (int32_t)(now - lastPoll) >= (int32_t)pollInterval) {
+  // Never start one while a break-before-make is pending: the poll can block
+  // long enough to leave both lamps dark. serviceLight() runs again below.
+  serviceLight(now);
+  if (wifiUp && lastLight == lightOn && (int32_t)(now - lastPoll) >= (int32_t)pollInterval) {
     bool ok = pollController();
     lastPoll = millis();                   // measure from completion
     pollInterval = ok ? POLL_OK_MS : min(pollInterval * 2, (uint32_t)POLL_MAX_MS);
@@ -765,8 +768,9 @@ void loop() {
   }
 
   link = deadlineActive(linkDeadline, now);
-  // Link loss drops every camera flag, including mute: a stale mute must not
-  // silence the local alarm when the camera can no longer be heard.
+  // Link loss drops the camera flags (rCam is kept, every use gates on link),
+  // including mute: a stale mute must not silence the local alarm when the
+  // camera can no longer be heard.
   if (!link) { rAmb = rAcc = rStl = false; rMute = false; ambHoldUntil = 0; }
   bool camLive = link && rCam;
   // Evaluated every pass so an expired hold is retired, not just when AMB runs.
@@ -800,7 +804,7 @@ void loop() {
 
   switch (mode) {
     case M_NORMAL:
-      if (bootHold) { ph = PH_RED; phStart = now; }
+      if (bootHold) { if (ph != PH_RED) { ph = PH_RED; phStart = now; } }
       else          advancePhases(now);
       break;
     case M_AMB:
