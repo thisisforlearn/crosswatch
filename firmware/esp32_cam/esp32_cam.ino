@@ -27,6 +27,7 @@
 #include "page.h"
 #include "config.h"
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -47,6 +48,7 @@ const char* ADMIN_PIN = CW_ADMIN_PIN;
 #define FUZZY_MATCH        0 
                              
 #define CONFIRM_READS      2 
+#define CONFIRM_WINDOW_MS 6000  // total time allowed to collect CONFIRM_READS reads
 #define PLATE_COOLDOWN_MS 30000 
 #define FLAG_MS        15000 
 
@@ -73,6 +75,11 @@ WebServer   server(80);
 Preferences prefs;
 SemaphoreHandle_t mux;
 
+// Buffer ownership rule: `mux` guards lastJpg/lastLen/accJpg/accLen. Every
+// writer of those fields (cam task, accident raise, resolve) takes it, and
+// sendJpeg copies under it. lastFrameAt is the one exception: it is a volatile
+// 32-bit word written under `mux` but read lock-free (32-bit reads are atomic
+// on ESP32), so state polls and staleness checks never wait on the camera.
 uint8_t *lastJpg, *accJpg, *sendBuf;
 const size_t JPG_CAP = 120 * 1024;
 size_t lastLen = 0, accLen = 0;
@@ -90,7 +97,7 @@ bool mute = false;
 
 String stolenCsv = "", regCsv = "", pucCsv = "";
 String seen[6]; uint8_t seenFlags[6] = {0}; uint32_t seenN = 0;
-struct Sight { char p[24]; uint8_t n; uint32_t last, flagStl, flagVio, lastCount; };
+struct Sight { char p[24]; uint8_t n; uint32_t last, first, flagStl, flagVio, lastCount; };
 Sight sg[8];
 
 
@@ -102,7 +109,7 @@ Evt ev[32]; uint32_t evN = 0;
 
 
 String ctlLight = ""; int ctlLeft = 0; uint32_t ctlSeen = 0;
-bool camOk = false;
+volatile bool camOk = false;
 uint32_t setGreenMs = 15000, setRedMs = 15000, setAmbCapMs = 45000;
 uint32_t ambStartAt = 0;
 bool ambBlocked = false;
@@ -114,7 +121,8 @@ uint32_t countersFlushAt = 0;
 TaskHandle_t camTaskHandle = nullptr;
 volatile uint32_t lastFrameAt = 0;
 uint32_t lastAmbHitAt = 0, ambBlockedAt = 0;
-int jpegQ = 20, lastGoodQIdx = 0; uint16_t jpegFitStreak = 0, encFitStreak = 0; uint32_t lastQualLogAt = 0;
+int jpegQ = 20, lastGoodQIdx = 0; uint16_t jpegFitStreak = 0, encFitStreak = 0;
+uint32_t lastQualStepAt = 0, lastQualFailAt = 0, lastQualNullAt = 0, lastQualFitAt = 0;   // one throttle bucket per message
 struct IpFail { char ip[46]; uint8_t cred, fails, strikes; uint32_t lockUntil, lastAt; };
 IpFail ipFails[12]; int ipFailNext = 0;
 bool deadlineActive(uint32_t deadline, uint32_t now) { return deadline != 0 && (int32_t)(deadline - now) > 0; }
@@ -130,9 +138,12 @@ bool secretEq(const String& a, const char* b) {
 }
 bool parseLongStrict(const String& s, long& out) {
   if (!s.length()) return false;
+  const char* p = s.c_str();
+  if (!isdigit((unsigned char)p[0])) return false;   // no leading space, no sign
+  errno = 0;
   char* end = nullptr;
-  long v = strtol(s.c_str(), &end, 10);
-  if (end == s.c_str() || *end != 0) return false;
+  long v = strtol(p, &end, 10);
+  if (end == p || *end != 0 || errno == ERANGE) return false;
   out = v;
   return true;
 }
@@ -200,6 +211,11 @@ bool near1(const String& a, const String& b) {
 bool tokenEq(const char* base, int st, int en, const String& p) {
   return (en - st) == (int)p.length() && memcmp(base + st, p.c_str(), en - st) == 0;
 }
+// One policy for every list operation: exact token matching. The legacy last-4
+// shortcut was removed because it applied to reads but not deletes, and a 4-char
+// reg/PUC entry could exempt an unrelated unregistered vehicle that shared the
+// suffix. Short entries are kept (cleanCsv logs them); they simply never match a
+// longer plate anymore.
 bool listHas(const String& csv, const String& p) {
   const char* b = csv.c_str(); int len = csv.length(), st = 0;
   while (st <= len) {
@@ -207,7 +223,6 @@ bool listHas(const String& csv, const String& p) {
     while (en < len && b[en] != ',') en++;
     if (en > st) {
       if (tokenEq(b, st, en, p)) return true;
-      if (en - st == 4 && p.length() > 4 && memcmp(b + st, p.c_str() + p.length() - 4, 4) == 0) return true;  // legacy last-4 (reg/PUC only; stolen is exact-only)
       if (FUZZY_MATCH) { String x = csv.substring(st, en); if (near1(x, p)) return true; }
     }
     st = en + 1;
@@ -233,6 +248,35 @@ String* listRef(const String& t, const char** key) {
 }
 
 String ipStr() { return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("AP 192.168.4.1"); }
+// Auth buckets are keyed by network, not address: a single IPv6 host can rotate
+// addresses inside its /64, so expand the text to eight hextets and keep the /64.
+// IPv4-mapped forms are keyed by their IPv4 part so all v4 clients do not share
+// one bucket.
+String ipKey(const IPAddress& a) {
+  String s = a.toString();
+  if (s.indexOf(':') < 0) return s;
+  int dot = s.indexOf('.');
+  if (dot >= 0) { int c = s.lastIndexOf(':'); return c >= 0 ? s.substring(c + 1) : s; }
+  const int NG = 8;
+  String g[NG];
+  int n = 0, dbl = -1, start = 0;
+  for (int i = 0; i <= (int)s.length(); i++) {
+    if (i < (int)s.length() && s[i] != ':') continue;
+    String t = s.substring(start, i);
+    if (t.length()) { if (n < NG) g[n++] = t; }
+    else if (i > 0 && i < (int)s.length()) dbl = n;   // "::" starts here
+    start = i + 1;
+  }
+  if (dbl >= 0 && n < NG) {
+    int missing = NG - n;
+    for (int i = n - 1; i >= dbl; i--) g[i + missing] = g[i];
+    for (int i = dbl; i < dbl + missing; i++) g[i] = "0";
+    n = NG;
+  }
+  String out;
+  for (int i = 0; i < 4 && i < n; i++) { if (i) out += ":"; out += g[i]; }
+  return out + "::/64";
+}
 bool ambNow() { return deadlineActive(ambUntil, millis()); }
 void appendEscaped(String& out, const char* s) {
   if (!s) return;
@@ -267,42 +311,48 @@ bool nvsPutBool(const char* k, bool v) { bool ok = prefs.putBool(k, v); if (!ok)
 bool nvsPutFloat(const char* k, float v) { bool ok = prefs.putFloat(k, v); if (!ok) Serial.printf("WARNING: NVS write failed: %s\n", k); return ok; }
 bool storageReq() { if (storageOk) return true; server.send(503, "text/plain", "storage unavailable"); return false; }
 
-struct CounterBlob { uint32_t nacc, namb, nstl, nvio, accid, stlid, vioid; };
+struct CounterBlob { uint32_t magic, ver, nacc, namb, nstl, nvio, accid, stlid, vioid; };
+#define CTR_MAGIC 0x43575431UL   // "CWT1"
+#define CTR_VER   1
 // Debounced: handlers only set countersDirty; loop() flushes at most every 45 s
 // (and hResolve flushes on demand), so one NVS commit covers many events.
 void saveCounters() {
   countersFlushAt = millis();
   if (!storageOk) { countersDirty = false; return; }
-  CounterBlob b = { nAcc, nAmb, nStl, nVio, accId, stlId, vioId };
-  if (prefs.putBytes("ctr", &b, sizeof(b))) countersDirty = false;
-  else Serial.println("WARNING: counter persistence failed (NVS full?)");
+  CounterBlob b = { CTR_MAGIC, CTR_VER, nAcc, nAmb, nStl, nVio, accId, stlId, vioId };
+  if (!prefs.putBytes("ctr", &b, sizeof(b))) { Serial.println("WARNING: counter persistence failed (NVS full?)"); return; }
+  countersDirty = false;
+  // The blob is authoritative now; retire the legacy per-key counters.
+  static const char* legacy[] = {"nacc", "namb", "nstl", "nvio", "accid", "stlid", "vioid"};
+  for (size_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++)
+    if (prefs.isKey(legacy[i])) prefs.remove(legacy[i]);
 }
 
 void raiseAccident(const char* why) {
   if (accident) return;
   strlcpy(accWhy, why, sizeof(accWhy));
-  accLen = 0;
   bool fresh = lastFrameAt && (millis() - lastFrameAt) <= 5000;
-  if (mux && lastJpg && accJpg && fresh) {
-    xSemaphoreTake(mux, portMAX_DELAY);
-    if (lastLen && lastLen <= JPG_CAP) { memcpy(accJpg, lastJpg, lastLen); accLen = lastLen; }
-    xSemaphoreGive(mux);
-  }
+  // accLen is mux-owned: take it even when the copy is skipped, so the old
+  // evidence cannot be cleared while sendJpeg is reading it.
+  if (mux) xSemaphoreTake(mux, portMAX_DELAY);
+  accLen = 0;
+  if (lastJpg && accJpg && fresh && lastLen && lastLen <= JPG_CAP) { memcpy(accJpg, lastJpg, lastLen); accLen = lastLen; }
+  if (mux) xSemaphoreGive(mux);
   accident = true; accId++; nAcc++; accAt = millis(); countersDirty = true;
   logEvent(String("ACCIDENT: ") + why);
 }
 
 
 
-void logQuality(const char* what, int q) {
+void logQuality(const char* what, int q, uint32_t& bucket) {
   uint32_t now = millis();
-  if (now - lastQualLogAt < 10000) return;
-  lastQualLogAt = now;
+  if (now - bucket < 10000) return;
+  bucket = now;
   Serial.printf("%s: %d\n", what, q);
 }
 
 bool storeCopy(const uint8_t* src, size_t len) {
-  if (!src || !len || len > JPG_CAP) return false;
+  if (!lastJpg || !src || !len || len > JPG_CAP) return false;
   if (mux) xSemaphoreTake(mux, portMAX_DELAY);
   memcpy(lastJpg, src, len); lastLen = len; lastFrameAt = millis();
   if (mux) xSemaphoreGive(mux);
@@ -311,25 +361,44 @@ bool storeCopy(const uint8_t* src, size_t len) {
 
 bool storeFrame(camera_fb_t* fb) {
   if (!fb || !fb->buf || fb->len == 0 || !lastJpg) return false;
+  static uint8_t deadEnds = 0;   // consecutive frames with no quality/format move left
   if (fb->format == PIXFORMAT_JPEG) {
     if (fb->len > JPG_CAP) {
-      jpegFitStreak = 0;
       sensor_t* sn = esp_camera_sensor_get();
+      bool stepped = false;
       if (sn && sn->set_quality && jpegQ < 63) {
-        int nq = jpegQ + 4; if (nq > 63) nq = 63;
-        if (sn->set_quality(sn, nq) == 0) { jpegQ = nq; logQuality("native JPEG oversize - quality stepped to", jpegQ); }
-        else logQuality("set_quality failed at", jpegQ);
+        int nq = jpegQ + 2; if (nq > 63) nq = 63;   // +2: degrade slowly, one step per frame
+        if (sn->set_quality(sn, nq) == 0) { jpegQ = nq; jpegFitStreak = 0; stepped = true; logQuality("native JPEG oversize - quality stepped to", jpegQ, lastQualStepAt); }
+        else logQuality("set_quality failed at", jpegQ, lastQualFailAt);
       }
+      if (!stepped && !sn) logQuality("sensor handle null - cannot adjust quality at", jpegQ, lastQualNullAt);
+      // Dead end: no quality left (or no sensor). Try one framesize drop; if
+      // that fails repeatedly, stop claiming the camera is live instead of
+      // stalling forever. One failed set_quality is not enough to give up.
+      if (!stepped && sn && sn->get_framesize && sn->set_framesize && sn->get_framesize(sn) > FRAMESIZE_QVGA &&
+          sn->set_framesize(sn, FRAMESIZE_QVGA) == 0) {
+        jpegQ = 20; jpegFitStreak = 0; deadEnds = 0;
+        if (sn->set_quality) sn->set_quality(sn, jpegQ);
+        Serial.println("camera oversize: framesize dropped to QVGA");
+      } else if (!stepped) {
+        if (++deadEnds >= 3) {
+          Serial.println("ERROR: camera cannot fit frames - marking camera offline");
+          camOk = false;
+        }
+      } else deadEnds = 0;
       return false;
     }
     if (!storeCopy(fb->buf, fb->len)) return false;
+    deadEnds = 0;
     // Ratchet quality back down after a long run of frames that fit, so an
     // oversize burst does not leave the camera permanently at low quality.
-    if (++jpegFitStreak >= 150 && jpegQ > 20) {
-      jpegFitStreak = 0;
+    if (jpegFitStreak < 150) jpegFitStreak++;   // bounded: never grows past the threshold
+    if (jpegFitStreak >= 150 && jpegQ > 20) {
       sensor_t* sn = esp_camera_sensor_get();
       int nq = jpegQ - 2; if (nq < 20) nq = 20;
-      if (sn && sn->set_quality && sn->set_quality(sn, nq) == 0) { jpegQ = nq; logQuality("native JPEG stable - quality recovered to", jpegQ); }
+      // Only clear the streak when the change actually happened; on failure the
+      // bounded streak retries on the next fitting frame.
+      if (sn && sn->set_quality && sn->set_quality(sn, nq) == 0) { jpegQ = nq; jpegFitStreak = 0; logQuality("native JPEG stable - quality recovered to", jpegQ, lastQualFitAt); }
     }
     return true;
   }
@@ -344,45 +413,52 @@ bool storeFrame(camera_fb_t* fb) {
     uint8_t* jpgBuf = nullptr; size_t jpgLen = 0;
     bool encoded = fmt2jpg(fb->buf, fb->len, fb->width, fb->height, fb->format, qualities[q], &jpgBuf, &jpgLen);
     bool fits = encoded && jpgBuf && jpgLen > 0 && jpgLen <= JPG_CAP;
-    if (fits) {
+    // A frame only counts as stored when storeCopy succeeded: no lastGoodQIdx
+    // update and no fps credit for an encode that never made it into lastJpg.
+    bool stored = fits && storeCopy(jpgBuf, jpgLen);
+    if (stored) {
+      deadEnds = 0;
       lastGoodQIdx = q;
       if (q > 0 && ++encFitStreak >= 100) { encFitStreak = 0; lastGoodQIdx = 0; }  // re-probe best quality now and then
-      storeCopy(jpgBuf, jpgLen);
     }
     if (jpgBuf) free(jpgBuf);
-    if (fits) return true;
+    if (stored) return true;
     vTaskDelay(1);  // yield between full encodes
   }
   return false;
 }
 
 void camTask(void*) {
-  uint32_t t0 = millis(), lastEnc = 0, lastFailLog = 0; int n = 0;
+  uint32_t t0 = millis(), lastEnc = 0, lastFbLog = 0, lastStoreLog = 0; int n = 0;   // one throttle bucket per message
   for (;;) {
+    if (!camOk) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }   // hard-stopped: no frames claimed, no CPU burned
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
-      if (millis() - lastFailLog > 10000) { lastFailLog = millis(); Serial.println("camera fb_get failed (stale frame kept)"); }
+      if (millis() - lastFbLog > 10000) { lastFbLog = millis(); Serial.println("camera fb_get failed (stale frame kept)"); }
       vTaskDelay(pdMS_TO_TICKS(50)); continue;
     }
     uint32_t now = millis();
     if (now - lastEnc >= 100) {
       lastEnc = now;
       if (storeFrame(fb)) { if (++n >= 10) { fps = n * 1000.0f / (now - t0); n = 0; t0 = now; } }
-      else if (now - lastFailLog > 10000) { lastFailLog = now; Serial.println("frame encode/store failed (stale frame kept)"); }
+      else if (now - lastStoreLog > 10000) { lastStoreLog = now; Serial.println("frame encode/store failed (stale frame kept)"); }
     }
     esp_camera_fb_return(fb);
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
 
-bool initCamera() {
+bool initCamera(framesize_t prefer = FRAMESIZE_VGA) {
   struct Attempt { pixformat_t fmt; framesize_t size; const char* label; };
-  const Attempt attempts[] = {
+  const Attempt base[] = {
     {PIXFORMAT_JPEG, FRAMESIZE_VGA, "JPEG VGA (native)"},
     {PIXFORMAT_JPEG, FRAMESIZE_QVGA, "JPEG QVGA (native)"},
     {PIXFORMAT_GRAYSCALE, FRAMESIZE_QVGA, "grayscale QVGA"},
     {PIXFORMAT_RGB565, FRAMESIZE_QVGA, "RGB565 QVGA"},
   };
+  Attempt attempts[4];
+  for (int i = 0; i < 4; i++) attempts[i] = base[i];
+  if (prefer == FRAMESIZE_QVGA) { Attempt t = attempts[0]; attempts[0] = attempts[1]; attempts[1] = t; }
   for (size_t k = 0; k < sizeof(attempts) / sizeof(attempts[0]); k++) {
     camera_config_t c = {};
     c.ledc_channel = LEDC_CHANNEL_0; c.ledc_timer = LEDC_TIMER_0;
@@ -411,22 +487,48 @@ bool initCamera() {
   return false;
 }
 
+void freeFrameBufs() {
+  free(lastJpg); lastJpg = nullptr;
+  free(accJpg);  accJpg = nullptr;
+  free(sendBuf); sendBuf = nullptr;
+}
+bool allocFrameBufs() {
+  lastJpg = (uint8_t*)bigAlloc(JPG_CAP);
+  accJpg  = (uint8_t*)bigAlloc(JPG_CAP);
+  sendBuf = (uint8_t*)bigAlloc(JPG_CAP);
+  if (lastJpg && accJpg && sendBuf) return true;
+  freeFrameBufs();
+  return false;
+}
+
 
 IpFail* failFind(const String& ip, uint8_t cred) {
   for (int i = 0; i < 12; i++)
     if (ipFails[i].ip[0] && ipFails[i].cred == cred && ip.equals(ipFails[i].ip)) return &ipFails[i];
   return nullptr;
 }
-// Never evicts a slot with an active lock or pending failures; returns null
-// when the table is full so callers fail closed instead of dropping live state.
+// Old entries decay instead of pinning the table: first by age (10 min quiet
+// clears fails/strikes), then, if still full, the least recently used entry
+// that is not actively locked is recycled. Only a table of live locks returns
+// null, and callers then apply a real delay on top of the 429.
 IpFail* failSlot(const String& ip, uint8_t cred) {
   uint32_t now = millis();
   IpFail* f = failFind(ip, cred);
   if (f) return f;
+  for (int i = 0; i < 12; i++)
+    if (ipFails[i].ip[0] && !deadlineActive(ipFails[i].lockUntil, now) &&
+        ipFails[i].lastAt && now - ipFails[i].lastAt > 600000UL) {
+      ipFails[i].fails = 0;
+      ipFails[i].strikes = 0;
+    }
   for (int i = 0; i < 12; i++) if (!ipFails[i].ip[0]) { f = &ipFails[i]; break; }
-  if (!f) for (int k = 0; k < 12; k++) {
-    int i = (ipFailNext + k) % 12;
-    if (!deadlineActive(ipFails[i].lockUntil, now) && ipFails[i].fails == 0) { f = &ipFails[i]; ipFailNext = (i + 1) % 12; break; }
+  if (!f) {
+    int oldest = -1;
+    for (int i = 0; i < 12; i++) {
+      if (deadlineActive(ipFails[i].lockUntil, now)) continue;
+      if (oldest < 0 || (int32_t)(ipFails[i].lastAt - ipFails[oldest].lastAt) < 0) oldest = i;
+    }
+    if (oldest >= 0) { f = &ipFails[oldest]; ipFailNext = (oldest + 1) % 12; }
   }
   if (!f) return nullptr;
   memset(f, 0, sizeof(*f));
@@ -443,9 +545,9 @@ bool ipLocked(const String& ip, uint8_t cred, uint32_t* waitMs) {
 }
 bool failRecord(const String& ip, uint8_t cred) {
   IpFail* f = failSlot(ip, cred);
-  if (!f) return false;   // table full of active state: caller fails closed
+  if (!f) return false;   // table full of active locks: caller fails closed
   uint32_t now = millis();
-  if (f->lastAt && now - f->lastAt > 600000UL) f->strikes = 0;  // decay after 10 min quiet
+  if (f->lastAt && now - f->lastAt > 600000UL) { f->strikes = 0; f->fails = 0; }  // decay after 10 min quiet
   f->lastAt = now;
   if (++f->fails >= 5) {
     if (f->strikes < 5) f->strikes++;
@@ -458,78 +560,92 @@ bool failRecord(const String& ip, uint8_t cred) {
 }
 void failReset(const String& ip, uint8_t cred) {
   IpFail* f = failFind(ip, cred);
-  if (f) f->fails = 0;
+  if (f) { f->fails = 0; f->strikes = 0; f->lockUntil = 0; f->lastAt = 0; }   // correct credential clears the ladder
+}
+// HEAD must never carry a body (the dashboard also probes with HEAD).
+void sendText(int code, const char* msg) {
+  server.send(code, "text/plain", server.method() == HTTP_HEAD ? "" : msg);
 }
 void sendRetry(uint32_t waitMs) {
   if (!waitMs) waitMs = 60000;
   uint32_t secs = (waitMs + 999) / 1000;
   server.sendHeader("Retry-After", String(secs));
-  server.send(429, "text/plain", "too many tries");
+  sendText(429, "too many tries");
+}
+// Counts one bad credential; returns false when the table has no slot at all.
+bool countFail(const String& ip, uint8_t cred, uint32_t& waitMs) {
+  bool recorded = failRecord(ip, cred);
+  bool locked = ipLocked(ip, cred, &waitMs);
+  if (!recorded) {
+    // No slot left: a 429 alone is cosmetic, so make the attempt cost real time.
+    vTaskDelay(pdMS_TO_TICKS(500));
+    if (!waitMs) waitMs = 5000;
+  }
+  return recorded && !locked;
 }
 bool pinOkNoCount() {
-  if (!pinOk) { server.send(503, "text/plain", "secrets not configured"); return false; }
-  String ip = server.client().remoteIP().toString();
+  if (!pinOk) { sendText(503, "secrets not configured"); return false; }
+  String ip = ipKey(server.client().remoteIP());
   uint32_t waitMs = 0;
   if (ipLocked(ip, 0, &waitMs)) { sendRetry(waitMs); return false; }
   String hdr = server.header("X-Pin");
-  if (!hdr.length()) { server.send(401, "text/plain", "pin required"); return false; }
+  if (!hdr.length()) { sendText(401, "pin required"); return false; }
   if (secretEq(hdr, CW_ADMIN_PIN)) { failReset(ip, 0); return true; }
-  bool recorded = failRecord(ip, 0);
-  if (ipLocked(ip, 0, &waitMs) || !recorded) { sendRetry(waitMs); return false; }
-  server.send(403, "text/plain", "bad pin");
+  if (!countFail(ip, 0, waitMs)) { sendRetry(waitMs); return false; }
+  sendText(403, "bad pin");
   return false;
 }
 bool authed() {
-  if (!pinOk) { server.send(503, "text/plain", "secrets not configured"); return false; }
-  String ip = server.client().remoteIP().toString();
+  if (!pinOk) { sendText(503, "secrets not configured"); return false; }
+  String ip = ipKey(server.client().remoteIP());
   uint32_t waitMs = 0;
   if (ipLocked(ip, 0, &waitMs)) { sendRetry(waitMs); return false; }
   String hdr = server.header("X-Pin");
-  if (!hdr.length()) { server.send(401, "text/plain", "pin required"); return false; }
+  if (!hdr.length()) { sendText(401, "pin required"); return false; }
   if (secretEq(hdr, CW_ADMIN_PIN)) { failReset(ip, 0); return true; }
-  bool recorded = failRecord(ip, 0);
-  if (ipLocked(ip, 0, &waitMs) || !recorded) { sendRetry(waitMs); return false; }
-  server.send(403, "text/plain", "bad pin");
+  if (!countFail(ip, 0, waitMs)) { sendRetry(waitMs); return false; }
+  sendText(403, "bad pin");
   return false;
 }
 bool ctlAuthed() {
-  if (!tokenOk) { server.send(503, "text/plain", "secrets not configured"); return false; }
-  String ip = server.client().remoteIP().toString();
+  if (!tokenOk) { sendText(503, "secrets not configured"); return false; }
+  String ip = ipKey(server.client().remoteIP());
   uint32_t waitMs = 0;
   if (ipLocked(ip, 1, &waitMs)) { sendRetry(waitMs); return false; }
   String hdr = server.header("X-Token");
   if (hdr.length() && secretEq(hdr, CW_CTL_TOKEN)) { failReset(ip, 1); return true; }
-  bool recorded = true;
-  if (hdr.length()) recorded = failRecord(ip, 1);
-  if (hdr.length() && (ipLocked(ip, 1, &waitMs) || !recorded)) { sendRetry(waitMs); return false; }
-  server.send(401, "text/plain", "unauthorized");
+  if (hdr.length() && !countFail(ip, 1, waitMs)) { sendRetry(waitMs); return false; }
+  sendText(401, "unauthorized");
   return false;
 }
 void noCache() { server.sendHeader("Cache-Control", "no-store"); }
 
 void sendJpeg(uint8_t* src, size_t& lenRef) {
-  if (!camOk || !mux) { server.send(503, "text/plain", "camera offline"); return; }
-  if (src == lastJpg && lastFrameAt && millis() - lastFrameAt > 10000) { server.send(503, "text/plain", "stale frame"); return; }
+  if (!camOk || !mux) { sendText(503, "camera offline"); return; }
+  if (src == lastJpg && lastFrameAt && millis() - lastFrameAt > 10000) { sendText(503, "stale frame"); return; }
   xSemaphoreTake(mux, portMAX_DELAY);
   size_t len = lenRef;
   bool copied = src && sendBuf && len > 0 && len <= JPG_CAP;
   if (copied) memcpy(sendBuf, src, len);
   xSemaphoreGive(mux);
-  if (!len) { server.send(404, "text/plain", "no image"); return; }
-  if (!copied) { server.send(500, "text/plain", "frame buffer unavailable"); return; }
+  if (!len) { sendText(404, "no image"); return; }
+  if (!copied) { sendText(500, "frame buffer unavailable"); return; }
   noCache();
   server.setContentLength(len);
   server.send(200, "image/jpeg", "");
   if (server.method() == HTTP_HEAD) return;
   auto& cl = server.client();
   size_t sent = 0; int idle = 0;
-  while (sent < len && idle < 2000) {
+  uint32_t deadline = millis() + 5000;   // total cap: a slow client cannot own the loop
+  while (sent < len && idle < 2000 && (int32_t)(deadline - millis()) > 0) {
     size_t w = cl.write(sendBuf + sent, len - sent);
     if (w) { sent += w; idle = 0; }
     else { idle++; delay(1); }
   }
-  cl.flush();
-  if (sent < len) Serial.printf("WARNING: JPEG send truncated (%u/%u bytes)\n", (unsigned)sent, (unsigned)len);
+  if (sent < len) {
+    Serial.printf("WARNING: JPEG send truncated (%u/%u bytes) - closing\n", (unsigned)sent, (unsigned)len);
+    cl.stop();   // never leave a half JPEG on the wire
+  } else cl.flush();
 }
 void hCapture()  { if (!pinOkNoCount()) return; sendJpeg(lastJpg, lastLen); }
 void hEvidence() { if (!pinOkNoCount()) return; sendJpeg(accJpg, accLen); }
@@ -545,14 +661,16 @@ String& buildState() {
   j = "";
   j.reserve(10240);
   uint32_t now = millis();
-  bool stl = deadlineActive(stlUntil, now), ctlOn = ctlSeen && (now - ctlSeen) < 4000;
+  bool stl = deadlineActive(stlUntil, now), vio = deadlineActive(vioUntil, now), ctlOn = ctlSeen && (now - ctlSeen) < 4000;
   uint32_t frameAge = lastFrameAt ? (now - lastFrameAt) / 1000 : 9999;
   j += "{\"up\":"; addUInt(j, now / 1000);
   j += ",\"cam\":"; addInt(j, camOk ? 1 : 0); j += ",\"frameAge\":"; addUInt(j, frameAge); j += ",\"stale\":"; addInt(j, camOk && frameAge > 10 ? 1 : 0);
   j += ",\"acc\":"; addInt(j, accident ? 1 : 0); j += ",\"accId\":"; addUInt(j, accId); j += ",\"accWhy\":\""; appendEscaped(j, accWhy); j += "\",\"accAgo\":"; addUInt(j, accident ? (now - accAt) / 1000 : 0);
   j += ",\"amb\":"; addInt(j, ambNow() ? 1 : 0);
-  j += ",\"stl\":"; addInt(j, stl ? 1 : 0); j += ",\"stlPlate\":\""; appendEscaped(j, stlPlate); j += "\",\"stlId\":"; addUInt(j, stlId);
-  j += ",\"vio\":"; addInt(j, deadlineActive(vioUntil, now) ? 1 : 0); j += ",\"vioPlate\":\""; appendEscaped(j, vioPlate); j += "\",\"vioMsg\":\""; appendEscaped(j, vioMsg); j += "\",\"vioId\":"; addUInt(j, vioId);
+  // Plate/message text is only published while its banner is active; stale
+  // strings must not leak into state after a resolve or a timeout.
+  j += ",\"stl\":"; addInt(j, stl ? 1 : 0); j += ",\"stlPlate\":\""; appendEscaped(j, stl ? stlPlate : ""); j += "\",\"stlId\":"; addUInt(j, stlId);
+  j += ",\"vio\":"; addInt(j, vio ? 1 : 0); j += ",\"vioPlate\":\""; appendEscaped(j, vio ? vioPlate : ""); j += "\",\"vioMsg\":\""; appendEscaped(j, vio ? vioMsg : ""); j += "\",\"vioId\":"; addUInt(j, vioId);
   j += ",\"nAcc\":"; addUInt(j, nAcc); j += ",\"nAmb\":"; addUInt(j, nAmb); j += ",\"nStl\":"; addUInt(j, nStl); j += ",\"nVio\":"; addUInt(j, nVio);
   j += ",\"mute\":"; addInt(j, mute ? 1 : 0);
   j += ",\"fps\":"; addFloat(j, (lastFrameAt && now - lastFrameAt > 2000) ? 0.0f : fps, 1); j += ",\"ip\":\""; appendEscaped(j, ipStr()); j += "\"";
@@ -589,7 +707,8 @@ void hCtl() {
   }
   if (server.hasArg("t")) {
     long v = 0;
-    ctlLeft = parseLongStrict(server.arg("t"), v) ? (int)constrain(v, 0L, 600L) : 0;
+    if (!parseLongStrict(server.arg("t"), v)) { server.send(400, "text/plain", "bad t"); return; }
+    ctlLeft = (int)constrain(v, 0L, 600L);
   }
   ctlSeen = millis();
   bool stl = deadlineActive(stlUntil, millis());
@@ -628,8 +747,6 @@ void hPlate() {
   if (!authed()) return;
   String n = normPlate(server.arg("n"));
   if (n == "") { server.send(400, "text/plain", "bad plate"); return; }
-  bool isNewSeen = (seenN == 0 || seen[(seenN - 1) % 6] != n);
-  if (isNewSeen) { seen[seenN % 6] = n; seenFlags[seenN % 6] = 0; seenN++; }
   uint32_t now = millis();
 
   int k = -1, old = 0;
@@ -637,8 +754,15 @@ void hPlate() {
     if (sg[i].p[0] && strcmp(sg[i].p, n.c_str()) == 0 && now - sg[i].last < PLATE_COOLDOWN_MS + 15000) { k = i; break; }
     if (!sg[i].p[0] || sg[i].last < sg[old].last) old = i;
   }
-  if (k < 0) { k = old; memset(&sg[k], 0, sizeof(Sight)); strlcpy(sg[k].p, n.c_str(), sizeof(sg[k].p)); }
-  else if (now - sg[k].last > 3000) { sg[k].n = 0; }  // reads must be close together to confirm
+  if (k < 0) {
+    k = old; memset(&sg[k], 0, sizeof(Sight));
+    strlcpy(sg[k].p, n.c_str(), sizeof(sg[k].p));
+    sg[k].first = now;
+  } else if (now - sg[k].first > CONFIRM_WINDOW_MS) {
+    // Total window, not the gap since the last read: a slow drip of reads can
+    // no longer confirm a plate forever.
+    sg[k].n = 0; sg[k].first = now;
+  }
   if (now - sg[k].lastCount >= 400) { if (sg[k].n < 250) sg[k].n++; sg[k].lastCount = now; }
   sg[k].last = now;
   String p = String(sg[k].p);
@@ -680,11 +804,16 @@ void hPlate() {
     if (stolen) fl |= 1;
     if (!inReg) fl |= 2;
     if (!inPuc) fl |= 4;
+    // Publish only confirmed sightings: an unconfirmed read must not show up
+    // as "ok" (flags 0) in the dashboard's seen list.
+    int idx = -1;
     uint32_t nSeen = seenN < 6 ? seenN : 6;
     for (uint32_t i = 0; i < nSeen; i++) {
-      uint32_t idx = (seenN - 1 - i) % 6;
-      if (seen[idx] == n) { seenFlags[idx] = fl; break; }
+      uint32_t ii = (seenN - 1 - i) % 6;
+      if (seen[ii] == n) { idx = (int)ii; break; }
     }
+    if (idx >= 0) seenFlags[idx] = fl;
+    else if (seenN == 0 || seen[(seenN - 1) % 6] != n) { seen[seenN % 6] = n; seenFlags[seenN % 6] = fl; seenN++; }
   }
   bool stlShowing = stolen && deadlineActive(stlUntil, now) && String(stlPlate) == p;
   String resp = "ok";
@@ -715,8 +844,11 @@ void hListAdd() {
   if (!listHasExact(*L, n)) {
     if (L->length() + n.length() + 1 > 1500) { server.send(400, "text/plain", "list full"); return; }
     if (!storageReq()) return;
-    *L += (L->length() ? "," : "") + n;
-    nvsPutStr(key, *L);
+    // Persist first, then commit RAM: a failed write must not make the
+    // duplicate guard swallow the retry.
+    String next = *L + (L->length() ? "," : "") + n;
+    if (!nvsPutStr(key, next)) { server.send(503, "text/plain", "storage write failed"); return; }
+    *L = next;
     logEvent(String("List ") + key + ": added " + n);
     clearPlateAlert(n, strcmp(key, "stolen") == 0);
   }
@@ -742,8 +874,8 @@ void hListDel() {
   }
   if (!changed) { server.send(200, "text/plain", "ok"); return; }   // not listed: no NVS write, no log
   if (!storageReq()) return;
+  if (!nvsPutStr(key, out)) { server.send(503, "text/plain", "storage write failed"); return; }
   *L = out;
-  nvsPutStr(key, *L);
   logEvent(String("List ") + key + ": removed " + n);
   clearPlateAlert(n, strcmp(key, "stolen") == 0);
   server.send(200, "text/plain", "ok");
@@ -753,7 +885,8 @@ void hLoc() {
   if (!authed()) return;
   if (server.arg("clear") == "1") {
     if (!storageReq()) return;
-    hasLoc = false; nvsPutBool("lh", false);
+    if (!nvsPutBool("lh", false)) { server.send(503, "text/plain", "storage write failed"); return; }
+    hasLoc = false;
     server.send(200, "text/plain", "ok"); return;
   }
   double la, lo;
@@ -763,8 +896,14 @@ void hLoc() {
   String c = sanitizeLocName(server.arg("name"));
   if (hasLoc && locLat == (float)la && locLon == (float)lo && String(locName) == c) { server.send(200, "text/plain", "ok"); return; }
   if (!storageReq()) return;
+  // Write coords/name first and the valid flag last; commit RAM only if all
+  // writes succeeded, so a failed write stays retryable.
+  bool ok = nvsPutFloat("la", (float)la);
+  ok = nvsPutFloat("lo", (float)lo) && ok;
+  ok = nvsPutStr("ln", c) && ok;
+  if (ok) ok = nvsPutBool("lh", true);
+  if (!ok) { server.send(503, "text/plain", "storage write failed"); return; }
   strlcpy(locName, c.c_str(), sizeof(locName)); locLat = (float)la; locLon = (float)lo; hasLoc = true;
-  nvsPutStr("ln", c); nvsPutFloat("la", locLat); nvsPutFloat("lo", locLon); nvsPutBool("lh", true);
   logEvent("Location saved: " + c);
   server.send(200, "text/plain", "ok");
 }
@@ -775,11 +914,14 @@ void hResolve() {
     if (accident) { logEvent("Accident marked resolved"); accCool = millis() + ACC_COOLDOWN_MS; }
     accident = false;
     accWhy[0] = 0;
-    accLen = 0;   // the evidence image belongs to the resolved accident
+    // The evidence image belongs to the resolved accident; mux owns accLen.
+    if (mux) xSemaphoreTake(mux, portMAX_DELAY);
+    accLen = 0;
+    if (mux) xSemaphoreGive(mux);
     if (countersDirty) saveCounters();
   }
-  else if (t == "stl") { String p = String(stlPlate); stlUntil = 0; clearPlateAlert(p, true); }
-  else if (t == "vio") { String p = String(vioPlate); vioUntil = 0; clearPlateAlert(p, false); }
+  else if (t == "stl") { String p = String(stlPlate); stlUntil = 0; clearPlateAlert(p, true); stlPlate[0] = 0; }
+  else if (t == "vio") { String p = String(vioPlate); vioUntil = 0; clearPlateAlert(p, false); vioPlate[0] = 0; vioMsg[0] = 0; }
   else { server.send(400, "text/plain", "bad type"); return; }
   server.send(200, "text/plain", "ok");
 }
@@ -804,19 +946,23 @@ void hMute() {
   bool m = v == "1";
   if (m != mute) {
     if (!storageReq()) return;
+    if (!nvsPutBool("mute", m)) { server.send(503, "text/plain", "storage write failed"); return; }
     mute = m;
-    nvsPutBool("mute", mute);
   }
   server.send(200, "text/plain", "ok");
 }
 void hDemand() {
   if (!authed()) return;
   long v;
-  if (server.hasArg("veh"))  { if (!parseLongStrict(server.arg("veh"), v))  { server.send(400, "text/plain", "bad veh");  return; } demVeh  = (int)constrain(v, 0L, 50L); }
-  if (server.hasArg("mov"))  { if (!parseLongStrict(server.arg("mov"), v))  { server.send(400, "text/plain", "bad mov");  return; } demMov  = (int)constrain(v, 0L, 50L); }
-  if (server.hasArg("stop")) { if (!parseLongStrict(server.arg("stop"), v)) { server.send(400, "text/plain", "bad stop"); return; } demStop = (int)constrain(v, 0L, 50L); }
-  if (server.hasArg("wait")) { if (!parseLongStrict(server.arg("wait"), v)) { server.send(400, "text/plain", "bad wait"); return; } demWait = (int)constrain(v, 0L, 600L); }
-  demAt = millis();
+  // Parse everything into locals first: a bad later field must not leave the
+  // earlier ones committed, and a bare call must not refresh demAt.
+  int veh = demVeh, mov = demMov, stop = demStop, wait = demWait;
+  bool any = false;
+  if (server.hasArg("veh"))  { if (!parseLongStrict(server.arg("veh"), v))  { server.send(400, "text/plain", "bad veh");  return; } veh  = (int)constrain(v, 0L, 50L);  any = true; }
+  if (server.hasArg("mov"))  { if (!parseLongStrict(server.arg("mov"), v))  { server.send(400, "text/plain", "bad mov");  return; } mov  = (int)constrain(v, 0L, 50L);  any = true; }
+  if (server.hasArg("stop")) { if (!parseLongStrict(server.arg("stop"), v)) { server.send(400, "text/plain", "bad stop"); return; } stop = (int)constrain(v, 0L, 50L);  any = true; }
+  if (server.hasArg("wait")) { if (!parseLongStrict(server.arg("wait"), v)) { server.send(400, "text/plain", "bad wait"); return; } wait = (int)constrain(v, 0L, 600L); any = true; }
+  if (any) { demVeh = veh; demMov = mov; demStop = stop; demWait = wait; demAt = millis(); }
   server.send(200, "text/plain", "ok");
 }
 void hSettings() {
@@ -828,9 +974,13 @@ void hSettings() {
   if (server.hasArg("acap")) { if (!parseLongStrict(server.arg("acap"), v) || v < 10000 || v > 120000) { server.send(400, "text/plain", "cap out of range"); return; } a = (uint32_t)v; }
   bool changed = g != setGreenMs || r != setRedMs || a != setAmbCapMs;
   if (changed && !storageReq()) return;
-  if (g != setGreenMs) { setGreenMs = g; nvsPutU32("gms", g); }
-  if (r != setRedMs) { setRedMs = r; nvsPutU32("rms", r); }
-  if (a != setAmbCapMs) { setAmbCapMs = a; nvsPutU32("acap", a); }
+  // Commit each field only after its NVS write succeeded, so a failed write
+  // does not look saved and does not block the retry.
+  bool ok = true;
+  if (g != setGreenMs) { if (nvsPutU32("gms", g)) setGreenMs = g; else ok = false; }
+  if (r != setRedMs) { if (nvsPutU32("rms", r)) setRedMs = r; else ok = false; }
+  if (a != setAmbCapMs) { if (nvsPutU32("acap", a)) setAmbCapMs = a; else ok = false; }
+  if (!ok) { server.send(503, "text/plain", "storage write failed"); return; }
   if (changed) logEvent("Settings saved: green " + String(setGreenMs/1000) + "s red " + String(setRedMs/1000) + "s");
   server.send(200, "text/plain", "ok");
 }
@@ -861,19 +1011,29 @@ void setup() {
     regCsv = prefs.getString("reg", "");
     pucCsv = prefs.getString("puc", "");
     auto cleanCsv = [](String& csv, const char* key) {
+      if (!csv.length()) return;
       String out; out.reserve(csv.length());
-      int a = 0;
+      int a = 0, dropped = 0, legacy = 0;
       while (a <= (int)csv.length()) {
         int b = csv.indexOf(',', a); if (b < 0) b = csv.length();
         String tok = normPlate(csv.substring(a, b));
+        if (tok.length() == 4) legacy++;
         if (tok.length() && !listHasExactOnly(out, tok)) { if (out.length()) out += ","; out += tok; }
+        else if (b > a) dropped++;
         a = b + 1;
       }
-      if (out != csv) {
-        csv = out;
-        Serial.printf("Migrated %s list (normalized)\n", key);
-        nvsPutStr(key, csv);
+      if (legacy) Serial.printf("%s list: %d legacy last-4 token(s) kept, exact match only (no suffix policy)\n", key, legacy);
+      if (out == csv) return;
+      if (!out.length()) { Serial.printf("WARNING: %s list would migrate to empty from %u chars - kept as-is\n", key, (unsigned)csv.length()); return; }
+      // Keep the original recoverable; never overwrite an older backup.
+      String rawKey = String(key) + "_raw";
+      if (!prefs.isKey(rawKey.c_str()) && !nvsPutStr(rawKey.c_str(), csv)) {
+        Serial.printf("WARNING: %s backup write failed - migration skipped\n", key);
+        return;
       }
+      if (!nvsPutStr(key, out)) { Serial.printf("WARNING: %s migration not persisted - old list kept\n", key); return; }
+      csv = out;
+      Serial.printf("Migrated %s list (normalized, %d token(s) dropped, backup in %s)\n", key, dropped, rawKey.c_str());
     };
     cleanCsv(stolenCsv, "stolen"); cleanCsv(regCsv, "reg"); cleanCsv(pucCsv, "puc");
     setGreenMs  = clampMs(prefs.getUInt("gms", 15000), 3000, 120000);
@@ -881,7 +1041,8 @@ void setup() {
     setAmbCapMs = clampMs(prefs.getUInt("acap", 45000), 10000, 120000);
     mute = prefs.getBool("mute", false);
     CounterBlob cb;
-    if (prefs.isKey("ctr") && prefs.getBytes("ctr", &cb, sizeof(cb)) == sizeof(cb)) {
+    if (prefs.isKey("ctr") && prefs.getBytes("ctr", &cb, sizeof(cb)) == sizeof(cb) &&
+        cb.magic == CTR_MAGIC && cb.ver == CTR_VER) {
       nAcc = cb.nacc; nAmb = cb.namb; nStl = cb.nstl; nVio = cb.nvio;
       accId = cb.accid; stlId = cb.stlid; vioId = cb.vioid;
     } else {
@@ -897,16 +1058,19 @@ void setup() {
 
   // Frame buffers live in PSRAM only: without PSRAM the 3 x 120 KB mallocs
   // would eat the internal heap and can break boot. Allocate after the camera
-  // is up, and give everything back if any buffer is missing.
+  // is up. If that fails, the camera's own frame buffers are the biggest PSRAM
+  // user: deinit, re-init once at QVGA and retry instead of staying offline
+  // until a reboot.
   if (!psramFound()) { Serial.println("WARNING: no PSRAM — camera capture disabled, signal API still runs."); }
   else if (!initCamera()) { Serial.println("Camera init failed — continuing without camera (signal API still runs)"); }
-  else {
-    lastJpg = (uint8_t*)bigAlloc(JPG_CAP); accJpg = (uint8_t*)bigAlloc(JPG_CAP); sendBuf = (uint8_t*)bigAlloc(JPG_CAP);
-    if (!lastJpg || !accJpg || !sendBuf) {
+  else if (!allocFrameBufs()) {
+    Serial.println("WARNING: frame buffers unavailable - retrying once at QVGA after camera deinit");
+    esp_camera_deinit(); camOk = false;
+    if (initCamera(FRAMESIZE_QVGA) && allocFrameBufs()) {
+      Serial.println("Camera: buffers allocated on the QVGA retry");
+    } else {
       Serial.println("WARNING: frame buffers unavailable — camera capture disabled, signal API still runs.");
-      free(lastJpg); lastJpg = nullptr;
-      free(accJpg); accJpg = nullptr;
-      free(sendBuf); sendBuf = nullptr;
+      freeFrameBufs();
       esp_camera_deinit(); camOk = false;
     }
   }
@@ -932,6 +1096,7 @@ void setup() {
   }
 
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", INDEX_HTML); });
+  server.on("/", HTTP_HEAD, []() { server.send_P(200, "text/html", ""); });   // HEAD: headers only
   server.on("/capture", HTTP_GET, hCapture);
   server.on("/capture", HTTP_HEAD, hCapture);
   server.on("/evidence.jpg", HTTP_GET, hEvidence);
@@ -951,15 +1116,21 @@ void setup() {
   server.on("/api/settings", HTTP_GET, hSettings);
   server.on("/api/ambclear", HTTP_GET, hAmbClear);
   server.on("/api/ping", HTTP_GET, hPing);
-  server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
+  server.onNotFound([]() { sendText(404, "not found"); });
   static const char* kAuthHeaders[] = {"X-Pin", "X-Token"};
   server.collectHeaders(kAuthHeaders, 2);  // WebServer drops unlisted headers: auth would always fail without this
   server.begin();
 
   logEvent("System online");
   if (camOk && lastJpg && accJpg && sendBuf && mux) {
-    if (xTaskCreatePinnedToCore(camTask, "cam", 8192, NULL, 2, &camTaskHandle, 1) != pdPASS) {
-      Serial.println("ERROR: camera task creation failed — camera offline"); camOk = false;
+    // Priority 1, not 2: the web server (loopTask) also runs on core 1, and
+    // with the 100 ms capture gate the camera does not need to preempt it.
+    if (xTaskCreatePinnedToCore(camTask, "cam", 8192, NULL, 1, &camTaskHandle, 1) != pdPASS) {
+      Serial.println("ERROR: camera task creation failed — camera offline");
+      camTaskHandle = nullptr;
+      camOk = false;
+      esp_camera_deinit();
+      freeFrameBufs();
     }
   }
 }
@@ -970,9 +1141,13 @@ void loop() {
   uint32_t now = millis();
   if (countersDirty && (!countersFlushAt || now - countersFlushAt >= 45000)) saveCounters();
   static bool stackLogged = false;
-  if (!stackLogged && camTaskHandle && now > 30000) {
-    stackLogged = true;
-    Serial.printf("cam task stack high-water: %u bytes free\n", (unsigned)uxTaskGetStackHighWaterMark(camTaskHandle));
+  static uint32_t lastStackChk = 0;
+  if (camTaskHandle && (!lastStackChk || now - lastStackChk > 30000)) {
+    lastStackChk = now;
+    UBaseType_t wm = uxTaskGetStackHighWaterMark(camTaskHandle);
+    // Warn while there is still room to act, not after the first overflow.
+    if (wm < 1024) Serial.printf("WARNING: cam task stack low (%u bytes free) - shorten encode path or raise stack\n", (unsigned)wm);
+    else if (!stackLogged) { stackLogged = true; Serial.printf("cam task stack high-water: %u bytes free\n", (unsigned)wm); }
   }
   static bool ambPrev = false;
   bool a = ambNow();
