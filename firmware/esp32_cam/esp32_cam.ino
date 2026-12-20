@@ -701,15 +701,15 @@ void hState() { if (!authed()) return; noCache(); server.send(200, "application/
 
 void hCtl() {
   if (!ctlAuthed()) return;
-  if (server.hasArg("l")) {
-    String lk = server.arg("l");
-    ctlLight = (lk == "G" || lk == "R" || lk == "A") ? lk : String("");
+  const bool hasL = server.hasArg("l"), hasT = server.hasArg("t");
+  String lk; long tv = 0;
+  if (hasL) {
+    lk = server.arg("l");
+    if (lk != "G" && lk != "R" && lk != "A") { server.send(400, "text/plain", "bad l"); return; }
   }
-  if (server.hasArg("t")) {
-    long v = 0;
-    if (!parseLongStrict(server.arg("t"), v)) { server.send(400, "text/plain", "bad t"); return; }
-    ctlLeft = (int)constrain(v, 0L, 600L);
-  }
+  if (hasT && !parseLongStrict(server.arg("t"), tv)) { server.send(400, "text/plain", "bad t"); return; }
+  if (hasL) ctlLight = lk;
+  if (hasT) ctlLeft = (int)constrain(tv, 0L, 600L);
   ctlSeen = millis();
   bool stl = deadlineActive(stlUntil, millis());
   String s = String(ambNow() ? 1 : 0) + "," + String(accident ? 1 : 0) + "," + String(stl ? 1 : 0) + "," +
@@ -719,9 +719,23 @@ void hCtl() {
 }
 
 
+String utf8Clean(const String& in) {
+  String o; o.reserve(in.length());
+  const unsigned char* p = (const unsigned char*)in.c_str();
+  int n = in.length();
+  for (int i = 0; i < n; ) {
+    unsigned char c = p[i];
+    int len = c < 0x80 ? 1 : ((c >> 5) == 0x6 ? 2 : ((c >> 4) == 0xE ? 3 : ((c >> 3) == 0x1E ? 4 : 0)));
+    bool ok = len > 0 && i + len <= n;
+    for (int k = 1; ok && k < len; k++) if ((p[i + k] & 0xC0) != 0x80) ok = false;
+    if (ok) { for (int k = 0; k < len; k++) o += (char)p[i + k]; i += len; }
+    else i++;
+  }
+  return o;
+}
 void hAcc() {
   if (!authed()) return;
-  String why = server.arg("why");
+  String why = utf8Clean(server.arg("why"));
   if (why.length() == 0) why = "Accident (AI)";
   if (!accident && !deadlineActive(accCool, millis())) raiseAccident(why.c_str());
   server.send(200, "text/plain", "ok");
@@ -758,9 +772,9 @@ void hPlate() {
     k = old; memset(&sg[k], 0, sizeof(Sight));
     strlcpy(sg[k].p, n.c_str(), sizeof(sg[k].p));
     sg[k].first = now;
-  } else if (now - sg[k].first > CONFIRM_WINDOW_MS) {
-    // Total window, not the gap since the last read: a slow drip of reads can
-    // no longer confirm a plate forever.
+  } else if (sg[k].n < CONFIRM_READS && now - sg[k].first > CONFIRM_WINDOW_MS) {
+    // Total window for UNCONFIRMED plates (a slow drip cannot confirm forever),
+    // but an established sighting is never de-confirmed while it keeps being read.
     sg[k].n = 0; sg[k].first = now;
   }
   if (now - sg[k].lastCount >= 400) { if (sg[k].n < 250) sg[k].n++; sg[k].lastCount = now; }
@@ -1045,6 +1059,13 @@ void setup() {
         cb.magic == CTR_MAGIC && cb.ver == CTR_VER) {
       nAcc = cb.nacc; nAmb = cb.namb; nStl = cb.nstl; nVio = cb.nvio;
       accId = cb.accid; stlId = cb.stlid; vioId = cb.vioid;
+    } else if (prefs.isKey("ctr") && prefs.getBytesLength("ctr") == 28) {
+      // Legacy blob from the previous firmware (7 x uint32, no magic), same field order.
+      uint32_t v[7];
+      if (prefs.getBytes("ctr", v, sizeof(v)) == sizeof(v)) {
+        nAcc = v[0]; nAmb = v[1]; nStl = v[2]; nVio = v[3];
+        accId = v[4]; stlId = v[5]; vioId = v[6];
+      }
     } else {
       nAcc = prefs.getUInt("nacc", 0); nAmb = prefs.getUInt("namb", 0);
       nStl = prefs.getUInt("nstl", 0); nVio = prefs.getUInt("nvio", 0);
@@ -1157,7 +1178,7 @@ void loop() {
     logEvent("Ambulance corridor capped — back to normal");
   }
   if (ambBlocked && !deadlineActive(ambBlockedAt, now)) { ambBlocked = false; ambBlockedAt = 0; lastAmbHitAt = 0; ambStartAt = 0; }
-  if (!a && ambPrev) logEvent("Ambulance passed: back to normal");
+  if (!a && ambPrev) { logEvent("Ambulance passed: back to normal"); ambStartAt = 0; lastAmbHitAt = 0; }
   ambPrev = a;
   static uint32_t lastWifiTry = 0;
   static uint32_t lastSvcTry = 0;
