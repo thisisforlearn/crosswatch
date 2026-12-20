@@ -265,6 +265,7 @@ document.addEventListener('click',()=>{try{ac=ac||new(window.AudioContext||windo
 async function fetchTimeout(url,opts,ms){
   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms||5000);
   try{const r=await fetch(url,{...(opts||{}),signal:ctl.signal});const text=await r.text();return {status:r.status,ok:r.ok,text};}
+  catch(e){if(e&&(e.name==='AbortError'||e.code===20))throw new Error('No response from camera (timeout)');throw e}
   finally{clearTimeout(to)}
 }
 function setPin(v,genUsed){
@@ -290,23 +291,32 @@ function admin(path,canPrompt){
   return p;
 }
 const authHdr=()=>pin?{'X-Pin':pin}:{};
-let evidenceSeq=0,evidenceCtl=null,evidBusy=false,evidForId=-1;
+let evidenceSeq=0,evidBusy=false,evidForId=-1;
 async function fetchEvidence(forId){
   if(forId!==undefined&&forId===evidForId)return false;
   if(evidBusy)return false;
   evidBusy=true;if(forId!==undefined)evidForId=forId;
   const seq=++evidenceSeq;
-  const ctl=new AbortController();evidenceCtl=ctl;
-  const to=setTimeout(()=>ctl.abort(),6000);
   const img=$('evi'),st=$('eviSt');
   try{
     img.alt='Evidence photo loading';if(st)st.textContent='loading…';
-    const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});
-    if(!r.ok)throw new Error('http '+r.status);
-    const blob=await r.blob();
+    let blob=null;
+    for(let attempt=0;attempt<2;attempt++){
+      const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),6000);
+      try{
+        const r=await fetch('/evidence.jpg',{cache:'no-store',headers:authHdr(),signal:ctl.signal});
+        if(!r.ok){const err=new Error('http '+r.status);err.status=r.status;throw err}
+        blob=await r.blob();
+        break;
+      }catch(e){
+        const transient=e&&(e.name==='AbortError'||e.name==='TypeError'||(e.status>=500));
+        if(attempt||!transient)throw e;
+        await new Promise(r=>setTimeout(r,400));
+      }finally{clearTimeout(to)}
+    }
     if(seq!==evidenceSeq)return false;
     if(forId!==undefined&&forId!==lastAcc)return false;
-    if(!blob.size)throw new Error('empty');
+    if(!blob||!blob.size)throw new Error('empty');
     const url=URL.createObjectURL(blob);
     const old=img.src;
     img.src=url;
@@ -314,8 +324,12 @@ async function fetchEvidence(forId){
     if(st)st.textContent='';
     if(old&&old.startsWith('blob:'))URL.revokeObjectURL(old);
     return true;
-  }catch(e){img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable';return false}
-  finally{clearTimeout(to);if(evidenceCtl===ctl)evidenceCtl=null;evidBusy=false}
+  }catch(e){
+    img.alt='Evidence photo unavailable';if(st)st.textContent='evidence unavailable';
+    evidForId=-1;  // clear the "already tried" marker so a later poll can retry
+    return false;
+  }
+  finally{evidBusy=false}
 }
 const act=(p,m)=>admin(p,true).then(t=>{if(m)toast(m);setTimeout(poll,150);return t}).catch(e=>{if(e.message!=='pin'&&e.message!=='nopin')toast(e.message&&e.message!=='request failed'?e.message:'Failed — check camera connection')});
 
@@ -346,7 +360,7 @@ function render(s){
   if(acc){
     const accWhy=String(s.accWhy||'').replace(/^AI:\s*/i,'');
     $('accTxt').textContent='Accident detected: '+accWhy+' ('+s.accAgo+' s ago)';
-    if(s.accId!==lastAcc){lastAcc=s.accId;fetchEvidence(s.accId);siren();if(navigator.vibrate)navigator.vibrate([300,150,300,150,600])}
+    if(s.accId!==lastAcc){lastAcc=s.accId;fetchEvidence(s.accId);siren();if(snd&&navigator.vibrate)navigator.vibrate([300,150,300,150,600])}
   }
   if(acc&&evidForId!==s.accId)fetchEvidence(s.accId);
   document.title=acc?'ACCIDENT - CrossWatch':'CrossWatch';
@@ -373,6 +387,8 @@ function render(s){
   $('bMute').setAttribute('aria-pressed',String(!!s.mute));
 
   const hasReg=!!(s.reg&&String(s.reg).trim()),hasPuc=!!(s.puc&&String(s.puc).trim());
+  // While a list is empty every car would be flagged, so hide that flag; the
+  // list hints in LISTS say so until an entry is added.
   const maskFlags=f=>(f&1)|(hasReg?f&2:0)|(hasPuc?f&4:0);
   const seenArr=Array.isArray(s.seen)?s.seen:[];
   const vioRec=seenArr.find(p=>normP(p[0])===normP(s.vioPlate||''));
@@ -384,8 +400,8 @@ function render(s){
   $('sVio').textContent=s.nVio;
   renderLists(s);
   renderLoc(s);
-  if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;postRoll=CLIP_POST}
-  const _sk=JSON.stringify(s.seen||[]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=seenArr.map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
+  if(acc&&s.accId!==lastClipAcc){lastClipAcc=s.accId;postRoll=CLIP_POST;clipGen++}
+  const _sk=JSON.stringify([hasReg,hasPuc,s.seen||[]]);if(_sk!==lastSeenKey){lastSeenKey=_sk;$('seen').innerHTML=seenArr.map(p=>{const f=maskFlags(p[1]),t=[];if(f&1)t.push('stolen');if(f&2)t.push('unregistered');if(f&4)t.push('no pollution cert');
     return '<span class="'+(f&1?'s':(f&2?'u':(f&4?'n':'')))+'">'+esc(p[0])+(t.length?' - '+t.join(', '):' - ok')+'</span>'}).join('');}
   const _lk=JSON.stringify(s.ev||[]);if(_lk!==lastLogKey){lastLogKey=_lk;$('log').innerHTML=(Array.isArray(s.ev)?s.ev:[]).map(e=>'<div><b>'+esc(e[0])+'</b>'+esc(e[1])+'</div>').join('')||'<div class="hint">No events yet.</div>';}
   $('bCsv').disabled=!(Array.isArray(s.ev)&&s.ev.length);
@@ -416,19 +432,25 @@ cv.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;con
 cv.addEventListener('pointerup',e=>{
   if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';$('bZone').setAttribute('aria-pressed','false');
   if(d[2]<.03||d[3]<.03){toast('Zone too small, drag a bigger box');draw();return}
+  const ar=(d[2]*cv.width)/Math.max(1,d[3]*cv.height);
+  if(ar<0.2||ar>10){toast('That box is too '+(ar<0.2?'tall':'wide')+' for a plate: drag around just the plate');draw();return}
   zone=[d[0],d[1],d[2],d[3]];try{localStorage.setItem('zone',JSON.stringify(zone))}catch(x){}
   toast('Plate zone saved');draw();startOCR();
 });
 const cancelDrag=e=>{if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;drag=null;zoneMode=false;cv.style.cursor='';cv.style.touchAction='';$('bZone').textContent='Set plate zone';$('bZone').setAttribute('aria-pressed','false');draw()};
 cv.addEventListener('pointercancel',cancelDrag);
 cv.addEventListener('lostpointercapture',cancelDrag);
-let camFrameId=0,ocrSnapBmp=null,aiSnapBmp=null;
+let camFrameId=0;
+// Bitmap pins are per owner, not single globals: concurrent loop invocations
+// can hold the same frame, so closing it when the first one unpins would break
+// the others. Count the owners pinning each bitmap.
+const bmpPins=new Map(); // bitmap -> number of owners pinning it
+function pinBmp(b){if(b)bmpPins.set(b,(bmpPins.get(b)||0)+1);return b}
+function unpinBmp(b){const n=bmpPins.get(b);if(!n)return;if(n>1)bmpPins.set(b,n-1);else bmpPins.delete(b)}
 function releaseBmp(b){
   if(!b)return;
-  if(b===lastBmp||b===ocrSnapBmp||b===aiSnapBmp)return;
+  if(b===lastBmp||bmpPins.has(b))return;
   if(encPins.has(b))return;
-  if(ring.some(f=>f.b===b))return;
-  if(clipFrames&&clipFrames.some(f=>f.b===b))return;
   try{b.close()}catch(e){}
 }
 async function frame(){
@@ -449,7 +471,7 @@ $('inPin').addEventListener('keydown',e=>{if(e.key==='Enter')$('bUnlock').click(
 $('bAckAi').onclick=()=>{clearTimeout(aiBanTo);$('banAi').classList.remove('show')};
 $('bTA').onclick=()=>act('/api/sim?type=accident','Test accident sent');
 $('bTM').onclick=()=>act('/api/sim?type=ambulance','Test ambulance sent (15 s)');
-$('bRes').onclick=()=>act('/api/resolve?type=acc','Resolved');
+$('bRes').onclick=()=>act('/api/resolve?type=acc','Resolved').then(t=>{if(t==='ok'){evidForId=-1;evidenceSeq++}});
 $('bAck').onclick=()=>act('/api/resolve?type=stl','Dismissed');
 $('bMute').onclick=()=>act('/api/mute?v='+(S&&S.mute?0:1));
 $('inSetG').addEventListener('input',()=>inGDirty=true);$('inSetR').addEventListener('input',()=>inRDirty=true);
@@ -470,8 +492,8 @@ $('bOcr').onclick=()=>{
 };
 const normP=v=>String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');
 const LISTS=[['stolen','Stolen vehicles','Add stolen: full plate','chip','No stolen vehicles listed yet.'],
-             ['reg','Registered vehicles','Add registered: full plate','chip rg','Nobody is registered yet: every car will be flagged as unregistered.'],
-             ['puc','Pollution-certified vehicles','Add pollution-certified: full plate','chip pc','Nobody has a certificate yet: every car will be flagged.']];
+             ['reg','Registered vehicles','Add registered: full plate','chip rg','No registered vehicles yet: unregistered flags are hidden until you add one.'],
+             ['puc','Pollution-certified vehicles','Add pollution-certified: full plate','chip pc','No pollution certificates yet: no-certificate flags are hidden until you add one.']];
 $('lists').innerHTML=LISTS.map(l=>'<div class="panel" style="margin-bottom:16px"><h2>'+l[1]+'</h2><div class="row" style="margin-top:0"><input type="text" id="in_'+l[0]+'" placeholder="'+l[2]+'" style="flex:1"><button data-add="'+l[0]+'">Add</button></div><div class="chips" id="ls_'+l[0]+'"></div><p class="hint" id="le_'+l[0]+'">'+l[4]+'</p></div>').join('');
 function renderLists(s){
   const key=s.stolen+'|'+s.reg+'|'+s.puc;if(key===lastLists)return;lastLists=key;
@@ -498,7 +520,7 @@ $('bSim').onclick=async()=>{
 
 
 const CLIP_N=36, CLIP_POST=10, CLIP_LOOPS=3;
-let ring=[],postRoll=0,clipFrames=null,clipRun=0,clipDecoded=null,clipEncChain=Promise.resolve();
+let ring=[],postRoll=0,clipFrames=null,clipRun=0,clipDecoded=null,clipEncChain=Promise.resolve(),clipGen=0;
 const encCv=document.createElement('canvas'),encCx=encCv.getContext('2d'),encPins=new Set();
 function stopClip(id){
   if(id!==undefined&&id!==clipRun)return;
@@ -511,6 +533,7 @@ function stopClip(id){
 function recordClip(){
   const b=lastBmp;if(!b)return;
   const t=Date.now(),end=postRoll>0&&--postRoll===0;
+  const gen=clipGen;   // a newer accident recording must not be wiped by this encode chain
   encPins.add(b);
   clipEncChain=clipEncChain.then(async()=>{
     let blob=null;
@@ -520,9 +543,9 @@ function recordClip(){
       encCx.drawImage(b,0,0);
       blob=await new Promise(res=>encCv.toBlob(res,'image/jpeg',.55));
     }catch(e){}
-    if(blob){ring.push({blob,t});while(ring.length>CLIP_N+CLIP_POST)ring.shift();}
+    if(gen===clipGen&&blob){ring.push({blob,t});while(ring.length>CLIP_N+CLIP_POST)ring.shift();}
     encPins.delete(b);releaseBmp(b);
-    if(end){clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
+    if(end&&gen===clipGen){clipFrames=ring;ring=[];if(clipFrames.length)playClip();}
   }).catch(()=>{});
 }
 async function playClip(){
@@ -584,13 +607,20 @@ function withTimeout(p,ms){
   return Promise.race([p,t]).finally(()=>clearTimeout(to));
 }
 const busy={};
-function runBusy(name,fn,ms){
+function runBusy(name,fn,ms,onTimeout){
   if(busy[name])return Promise.reject(new Error('busy'));
   busy[name]=true;
+  let released=false;
+  const release=()=>{if(released)return;released=true;busy[name]=false};
   let p;
-  try{p=Promise.resolve().then(fn)}catch(e){busy[name]=false;return Promise.reject(e)}
-  p.then(()=>{busy[name]=false},()=>{busy[name]=false});
-  return withTimeout(p,ms);
+  try{p=Promise.resolve().then(fn)}catch(e){release();return Promise.reject(e)}
+  // Release on the underlying promise, and also when the timeout wins: a hung
+  // recognize/detect must not keep the busy flag (and the "running" pill) forever.
+  p.then(release,release);
+  return withTimeout(p,ms).catch(e=>{
+    if(e&&e.message==='ai timeout'){release();if(onTimeout)try{onTimeout()}catch(x){console.log(x)}}
+    throw e;
+  });
 }
 const loadScript=src=>new Promise((ok,no)=>{const s=document.createElement('script');const to=setTimeout(()=>{s.remove();no(new Error('timeout'))},15000);s.src=src;s.onload=()=>{clearTimeout(to);ok()};s.onerror=()=>{clearTimeout(to);no(new Error('load'))};document.head.appendChild(s)});
 
@@ -629,7 +659,7 @@ $('bSave').onclick=savePhoto;
 $('bBurst').onclick=()=>{for(let i=0;i<10;i++)setTimeout(savePhoto,i*400);toast('Saving 10 photos, 0.4 s apart')};
 
 
-let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],ambVotes=[],accArmed=true,lastAmbSent=0,ambCursor=0,ambMissStreak=0,ambActiveSent=false,ambLastMiss=0,accPending=false,ambPending=false,aiBanTo=null,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
+let tm=null,labels=[],iAcc=-1,iAmb=-1,hAcc=[],ambVotes=[],accArmed=true,lastAmbSent=0,ambCursor=0,ambActiveSent=false,ambLastMiss=0,accPending=false,ambPending=false,aiBanTo=null,accBannerShown=false,accRetryAt=0,cfg={win:PRE_WIN,acc:PRE_ACC,amb:PRE_AMB};
 function aiMsg(t,state){$('aiSt').textContent=t;$('aiPill').textContent='AI: '+(state||'loading');$('aiPill').className='pill '+(state==='running'?'ok':(state==='error'?'bad':''))}
 function makeBars(names){$('aiBars').innerHTML=names.map((l,i)=>'<span class="n">'+esc(l)+'</span><span class="b"><i id="bar'+i+'"></i></span><span class="v" id="val'+i+'">0%</span>').join('')}
 function setBar(i,f,hot){const b=$('bar'+i);if(!b)return;f=Math.max(0,Math.min(1,f));b.style.transform='scaleX('+f.toFixed(3)+')';b.className=hot?'hot':'';$('val'+i).textContent=(f*100).toFixed(0)+'%'}
@@ -638,14 +668,18 @@ function push(a,v){a.push(v);if(a.length>cfg.win)a.shift()}
 function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
   push(hAcc,accHit);
   const nA=hAcc.filter(Boolean).length,t=Date.now();
-  if(nA>=cfg.acc&&accArmed&&!accPending){
+  if(nA>=cfg.acc&&accArmed&&!accPending&&t>=accRetryAt){
     accPending=true;
-    const bt=$('banAi'),tx=$('aiBanTxt');
-    if(bt&&tx){tx.textContent='AI detected a collision'+(accWhy?': '+String(accWhy).replace(/^AI:\s*/i,''):'');bt.classList.add('show');clearTimeout(aiBanTo);aiBanTo=setTimeout(()=>bt.classList.remove('show'),15000)}
-    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accPending=false;accArmed=false;setTimeout(poll,150)}).catch(()=>{accPending=false});
+    // Show the banner once per contact event: a failed admin call must not
+    // re-arm it and undo Dismiss or reset the auto-hide timer every frame.
+    if(!accBannerShown){
+      accBannerShown=true;
+      const bt=$('banAi'),tx=$('aiBanTxt');
+      if(bt&&tx){tx.textContent='AI detected a collision'+(accWhy?': '+String(accWhy).replace(/^AI:\s*/i,''):'');bt.classList.add('show');clearTimeout(aiBanTo);aiBanTo=setTimeout(()=>bt.classList.remove('show'),15000)}
+    }
+    admin('/api/acc?why='+encodeURIComponent(accWhy),false).then(()=>{accPending=false;accArmed=false;setTimeout(poll,150)}).catch(()=>{accPending=false;accRetryAt=t+3000});
   }
-  if(nA===0&&!accNow)accArmed=true;
-  if(ambHit)ambMissStreak=0;else ambMissStreak++;
+  if(nA===0&&!accNow){accArmed=true;accBannerShown=false;accRetryAt=0}
   if(ambFreshHit){ambVotes=ambVotes.filter(v=>t-v<5000);ambVotes.push(t)}
   if(ambVotes.length>=cfg.amb&&t-lastAmbSent>1000&&!ambPending){
     ambPending=true;
@@ -656,11 +690,20 @@ function decide(accHit,accNow,accWhy,ambHit,ambFreshHit){
   if(ambActiveSent&&!ambHit){if(!ambLastMiss)ambLastMiss=t;if(t-ambLastMiss>=10000){ambActiveSent=false;ambLastMiss=0;ambVotes=[]}}
   else if(ambHit)ambLastMiss=0;
 }
+let aiStarting=false;
 async function startAI(){
+  if(aiStarting||det||tm)return;
+  aiStarting=true;
   let savedUrl='';try{savedUrl=localStorage.getItem('modelUrl')||''}catch(e){}
   const url=MODEL_URL||savedUrl||'';
-  try{ if(url)await loadTM(url); else await startPre(); }
-  catch(e){console.log(e);aiMsg('Could not start the AI (no internet?). The Test buttons still work.','error')}
+  try{ if(url)await loadTM(url); else await startPre(); aiFails=0; }
+  catch(e){
+    console.log(e);
+    aiFails++;
+    aiMsg('Could not start the AI (no internet?). Retrying.','error');
+    later('aiStart',startAI,AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails))));
+  }
+  finally{aiStarting=false}
 }
 $('bLoadU').onclick=()=>{const u=$('inM').value.trim();if(!u){toast('Paste the model link');return}try{localStorage.setItem('modelUrl',u)}catch(e){}location.reload()};
 $('bPre').onclick=()=>{try{localStorage.removeItem('modelUrl')}catch(e){}location.reload()};
@@ -669,12 +712,12 @@ $('bPre').onclick=()=>{try{localStorage.removeItem('modelUrl')}catch(e){}locatio
 let det=null,mob=null,tracks=[],nextId=1,lastAiFid=-1,lastTmFid=-1,lastOcrFid=-1,frameSnap=null,ambIter=0,aiFails=0;const pairState=new Map();
 async function startPre(){
   aiMsg('Loading pre-trained AI (internet needed the first time)...');
-  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
-  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
-  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
+  if(!window.tf)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+  if(!window.cocoSsd)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+  if(!window.mobilenet)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
   aiMsg('Loading models...');
-  det=await cocoSsd.load({base:'mobilenet_v2'});
-  mob=await mobilenet.load({version:2,alpha:1.0});
+  if(!det)det=await cocoSsd.load({base:'mobilenet_v2'});
+  if(!mob)mob=await mobilenet.load({version:2,alpha:1.0});
   makeBars(['Ambulance','Accident']);
   aiMsg('Pre-trained AI watching the road.','running');
   preLoop();
@@ -745,11 +788,11 @@ const approachVel=(a,b)=>{
 };
 async function preLoop(){
   if(document.hidden)return;
-  const snap=frameSnap;let delay=AI_MS;
+  const snap=frameSnap;let delay=AI_MS,pinned=null;
   try{
     if(!snap||snap.fid===lastAiFid)return;
     lastAiFid=snap.fid;
-    aiSnapBmp=snap.bmp;
+    pinned=pinBmp(snap.bmp);
     const now=Date.now();
     if(!busy.det){
       const dcv=colorDetect(snap.bmp);
@@ -822,7 +865,7 @@ async function preLoop(){
   }catch(e){
     console.log(e);
     if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
-  }finally{aiSnapBmp=null;if(snap)releaseBmp(snap.bmp);if(!document.hidden)later('pre',preLoop,delay)}
+  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}if(!document.hidden)later('pre',preLoop,delay)}
 }
 
 
@@ -850,11 +893,11 @@ async function loadTM(src){
 }
 async function tmLoop(){
   if(document.hidden)return;
-  const snap=frameSnap;let delay=AI_MS;
+  const snap=frameSnap;let delay=AI_MS,pinned=null;
   try{
     if(!snap||snap.fid===lastTmFid)return;
     lastTmFid=snap.fid;
-    aiSnapBmp=snap.bmp;
+    pinned=pinBmp(snap.bmp);
     if(!busy.tm){
       const c=colorFrame(snap.bmp);
       const pr=(await runBusy('tm',()=>tm.predict(c),8000)).map(x=>x.probability);
@@ -866,16 +909,38 @@ async function tmLoop(){
   }catch(e){
     console.log(e);
     if(e.message!=='busy'){aiFails++;aiMsg('AI error: '+(e&&e.message?e.message:e)+'. Retrying.','error');delay=AI_MS*Math.min(8,Math.pow(2,Math.min(3,aiFails)))}
-  }finally{aiSnapBmp=null;if(snap)releaseBmp(snap.bmp);if(!document.hidden)later('tm',tmLoop,delay)}
+  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}if(!document.hidden)later('tm',tmLoop,delay)}
 }
 
 
 let ocrOn=false,ocrEnabled=true,ocrStarting=false,worker=null,seenTs={},ocrReadIds=new Set(),ocrRectIdx=0,ocrFailStreak=0,ocrSent=0,ocrFailed=0,ocrLast='';
 
 const PLATE_RE=/^(?:[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})$/;
+const PLATE_FIX={O:'0',0:'O',I:'1',1:'I',S:'5',5:'S',B:'8',8:'B'};
+function plateVariants(n){
+  let vs=[n];
+  for(let i=0;i<n.length&&vs.length<64;i++){
+    const a=PLATE_FIX[n[i]];
+    if(a)vs=vs.concat(vs.map(v=>v.slice(0,i)+a+v.slice(i+1)));
+  }
+  return [...new Set(vs)];
+}
 function findPlates(text){
   const out=new Set();
-  const add=v=>{const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');if(n.length>=6&&n.length<=11&&PLATE_RE.test(n))out.add(n)};
+  const add=v=>{
+    const n=String(v).toUpperCase().replace(/[^A-Z0-9]/g,'');
+    if(n.length<6||n.length>11)return;
+    // Keep only the closest corrected variants: an exact read wins, and a
+    // token is not inflated into several different "valid" plates.
+    let best=99;const ok=[];
+    for(const c of plateVariants(n)){
+      if(!PLATE_RE.test(c))continue;
+      let d=0;for(let i=0;i<n.length;i++)if(c[i]!==n[i])d++;
+      if(d<best){best=d;ok.length=0;ok.push(c)}
+      else if(d===best)ok.push(c);
+    }
+    for(const c of ok)out.add(c);
+  };
   for(const line of String(text).split('\n')){
     const toks=line.toUpperCase().match(/[A-Z0-9]+/g)||[];
     for(let i=0;i<toks.length;i++){let joined='';for(let j=i;j<Math.min(toks.length,i+5);j++){joined+=toks[j];if(joined.length>11)break;add(joined)}}
@@ -900,8 +965,11 @@ async function startOCR(){
   try{
     $('ocrSt').textContent='Loading number reader (internet needed the first time)...';
     if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    if(!ocrEnabled)return;   // the toggle may have changed while we awaited
     if(!worker)worker=await Tesseract.createWorker('eng');
+    if(!ocrEnabled)return;
     await worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',tessedit_pageseg_mode:'7'});
+    if(!ocrEnabled)return;
     ocrOn=true;setOcrUi();
     $('ocrSt').textContent='Reading number plates. Keep this tab open.';
     ocrLoop();
@@ -928,7 +996,6 @@ function prep(sx,sy,sw,sh,target,srcBmp){
   const bmp=srcBmp||lastBmp;if(!bmp)return null;
   let k=Math.min(6,Math.max(1,target/Math.max(sw,sh)),600/sw,200/sh);
   if(!(k>0))k=Math.min(1,600/sw,200/sh);
-  if(sw*sh*k*k>120000)k=Math.sqrt(120000/(sw*sh));
   if(!prepCv)prepCv=document.createElement('canvas');const c=prepCv;c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));
   const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);
   const im=g.getImageData(0,0,c.width,c.height),d=im.data,w=c.width,h=c.height,n=w*h;
@@ -948,7 +1015,8 @@ function ocrRects(W,H){
   const r=[];
   if(zone){
     const w=zone[2]*W,h=zone[3]*H,ar=w/Math.max(1,h);
-    if(w>=8&&h>=8&&ar>=1&&ar<=10)r.push([zone[0]*W,zone[1]*H,w,h,1100,'zone']);
+    // Tall boxes are accepted too: a plate can be drawn portrait on the frame.
+    if(w>=8&&h>=8&&ar>=0.2&&ar<=10)r.push([zone[0]*W,zone[1]*H,w,h,1100,'zone']);
     return r;
   }
   for(const o of overlay){
@@ -969,12 +1037,23 @@ function trusted(n,frameId,conf){
   const recent=reads.filter(r=>r.f>frameId-READ_WIN&&r.n===n&&Math.abs(r.c-conf)<=CONF_TOL);
   return new Set(recent.map(r=>r.f)).size>=READ_VOTES;
 }
+// hPlate only confirms a plate after CONFIRM_READS=2 reads that are >=400 ms
+// apart and no more than 3 s apart, so a single request per plate can never
+// confirm. Send each trusted plate twice, 450 ms apart; seenTs keeps the pair
+// from repeating for 10 s.
+async function reportPlate(n){
+  const u='/api/plate?n='+encodeURIComponent(n);
+  await admin(u,false);
+  await new Promise(r=>setTimeout(r,450));
+  await admin(u,false);
+}
 async function ocrLoop(){
   if(!ocrOn)return;
+  let pinned=null;
   try{
     const snap=frameSnap;
     if(snap&&snap.fid!==lastOcrFid&&!document.hidden){
-      lastOcrFid=snap.fid;ocrSnapBmp=snap.bmp;
+      lastOcrFid=snap.fid;pinned=pinBmp(snap.bmp);
       const fid=snap.fid;
       const rects=ocrRects(snap.bmp.width,snap.bmp.height);
       if(rects.length){
@@ -982,7 +1061,11 @@ async function ocrLoop(){
         if(r[2]>=8&&r[3]>=8&&!busy.ocr){
           const base=prep(r[0],r[1],r[2],r[3],r[4],snap.bmp);
           if(base){
-            const res=await runBusy('ocr',()=>worker.recognize(base),15000);
+            const res=await runBusy('ocr',()=>worker.recognize(base),15000,()=>{
+              // Tesseract can wedge on a bad crop: drop it so startOCR builds a fresh worker.
+              try{if(worker)worker.terminate()}catch(x){}
+              worker=null;ocrOn=false;setOcrUi();startOCR();
+            });
             if(!ocrOn)return;
             ocrFailStreak=0;
             const hasWords=Array.isArray(res.data.words)&&res.data.words.length>0;
@@ -997,8 +1080,8 @@ async function ocrLoop(){
               if(!trusted(n,fid,conf))continue;
               if(seenTs[n]&&t-seenTs[n]<=10000)continue;
               seenTs[n]=t;
-              try{await admin('/api/plate?n='+encodeURIComponent(n),false);ocrSent++;ocrLast=n;ocrStatus('Plate reported')}
-              catch(e){ocrFailed++;ocrStatus(e.message==='nopin'||e.message==='pin'?'PIN needed':'Send failed')}
+              try{await reportPlate(n);ocrSent++;ocrLast=n;ocrStatus('Plate reported')}
+              catch(e){delete seenTs[n];ocrFailed++;ocrStatus(e.message==='nopin'||e.message==='pin'?'PIN needed':'Send failed')}
             }
           }
         }
@@ -1008,21 +1091,21 @@ async function ocrLoop(){
   }catch(e){
     console.log(e);
     if(e.message!=='busy'){ocrFailStreak++;if(ocrFailStreak>20){ocrOn=false;ocrEnabled=false;setOcrUi();const op=$('ocrPill');if(op){op.textContent='OCR: error';op.className='pill bad'}$('ocrSt').textContent='Number reader stopped after repeated errors. Press "Turn reader on" to retry.';return}}
-  }finally{if(ocrSnapBmp){const b=ocrSnapBmp;ocrSnapBmp=null;releaseBmp(b)}}
+  }finally{if(pinned){unpinBmp(pinned);releaseBmp(pinned)}}
   if(ocrOn&&!document.hidden)later('ocr',ocrLoop,Math.min(5000,100*Math.pow(2,Math.min(5,ocrFailStreak))));
 }
 
 function pollTick(){poll();later('poll',pollTick,800)}
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){clearTimers();stopClip();sirenTimers.forEach(clearTimeout);sirenTimers=[]}
-  else{pollTick();frame();if(det)preLoop();if(tm)tmLoop();if(ocrOn)ocrLoop();startOCR()}
+  else{pollTick();frame();if(det)preLoop();if(tm)tmLoop();if(!det&&!tm)startAI();if(ocrOn)ocrLoop();startOCR()}
 });
 window.addEventListener('pagehide',e=>{
   if(e.persisted)return;
   clearTimers();stopClip();
   try{if(worker)worker.terminate()}catch(x){}
   worker=null;ocrOn=false;
-  const lb=lastBmp;lastBmp=null;ocrSnapBmp=null;aiSnapBmp=null;encPins.clear();releaseBmp(lb);
+  const lb=lastBmp;lastBmp=null;bmpPins.clear();encPins.clear();releaseBmp(lb);
   ring=[];clipFrames=null;
 });
 setOcrUi();pollTick();frame();startAI();
