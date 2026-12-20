@@ -122,6 +122,7 @@ TaskHandle_t camTaskHandle = nullptr;
 volatile uint32_t lastFrameAt = 0;
 uint32_t lastAmbHitAt = 0, ambBlockedAt = 0;
 int jpegQ = 20, lastGoodQIdx = 0; uint16_t jpegFitStreak = 0, encFitStreak = 0;
+framesize_t curFrameSize = CAM_FRAME;
 uint32_t lastQualStepAt = 0, lastQualFailAt = 0, lastQualNullAt = 0, lastQualFitAt = 0;   // one throttle bucket per message
 struct IpFail { char ip[46]; uint8_t cred, fails, strikes; uint32_t lockUntil, lastAt; };
 IpFail ipFails[12]; int ipFailNext = 0;
@@ -375,8 +376,10 @@ bool storeFrame(camera_fb_t* fb) {
       // Dead end: no quality left (or no sensor). Try one framesize drop; if
       // that fails repeatedly, stop claiming the camera is live instead of
       // stalling forever. One failed set_quality is not enough to give up.
-      if (!stepped && sn && sn->get_framesize && sn->set_framesize && sn->get_framesize(sn) > FRAMESIZE_QVGA &&
+      // The pinned esp32-camera exposes no get_framesize, so track it ourselves.
+      if (!stepped && sn && sn->set_framesize && curFrameSize > FRAMESIZE_QVGA &&
           sn->set_framesize(sn, FRAMESIZE_QVGA) == 0) {
+        curFrameSize = FRAMESIZE_QVGA;
         jpegQ = 20; jpegFitStreak = 0; deadEnds = 0;
         if (sn->set_quality) sn->set_quality(sn, jpegQ);
         Serial.println("camera oversize: framesize dropped to QVGA");
@@ -479,6 +482,7 @@ bool initCamera(framesize_t prefer = FRAMESIZE_VGA) {
       if (s) { s->set_vflip(s, CAM_VFLIP); s->set_hmirror(s, CAM_HMIRROR); }
       else Serial.println("WARNING: camera sensor handle null (settings skipped)");
       Serial.print("Camera: "); Serial.println(attempts[k].label);
+      curFrameSize = attempts[k].size;
       camOk = true;
       return true;
     }
