@@ -50,24 +50,27 @@ README.md / LICENSE / FEATURES.md
    which returns adaptive green/red lengths to the controller. Green extends while a
    platoon is moving; red halves when a queue is waiting (floor applied); base 15 s/15 s
    fallback when no demand data. Adjustable base timings from the dashboard, persisted.
-4. **Full number plates** instead of last-4 digits — with legacy fallback: existing
-   last-4 registration/PUC entries still match by suffix; **stolen matching is exact-only**
-   so a legacy suffix can never false-flag a stolen alert.
+4. **Full number plates** instead of last-4 digits. After the audits there is one
+   policy everywhere: exact-token matching for the stolen, registered and PUC lists.
+   Legacy 4-char entries are kept in storage and logged, but no longer match a full
+   plate (the suffix shortcut let any plate sharing 4 digits inherit another
+   vehicle's flags).
 5. **Safer security option chosen by you** (header PIN, protected endpoints) — full
    report in §7. Confirmed: **no wiring change, no extra component**, only reflashed
    firmware + browser code.
 6. **Accident beats ambulance** priority; **accident latch until 3 clear polls** from the
    camera (with a 120 s dead-camera escape added in audit so a dead camera cannot park
    the junction on red forever — see §6).
-7. **Colour camera** (RGB565/native JPEG first; grayscale fallback). Browser still
-   grayscales its AI/OCR copies, but the live view and emergency-light cues keep colour.
+7. **Colour camera.** The ladder is native JPEG VGA, native JPEG QVGA, grayscale QVGA,
+   then RGB565 QVGA. The browser feeds colour to the detector and classifier and keeps
+   grayscale only for OCR/photo saving.
 8. **Testing via GitHub Actions, nothing downloaded on this machine** — CI compiles both
    firmwares and runs the script checks on every push.
 9. **This report file** (`FEATURES.md`), as you requested.
 10. **UI redesign: both the old UI and the first redesign mock were rejected by you.**
     The shipped dashboard therefore keeps the current layout (all bugs fixed). A set of
-    small style samples is being prepared for you to pick a direction from before any
-    further UI work.
+    14 small style samples is delivered in `preview_styles.html` for you to pick a
+    direction from before any further UI work.
 
 ## 4. Bugs fixed — P0 (from the original review)
 
@@ -171,9 +174,9 @@ README.md / LICENSE / FEATURES.md
 - Timings in the poll response are **pending**: new base/dynamic lengths apply from the
   next phase boundary, never mid-phase.
 - Dismissing a stolen/violation banner no longer resolves an accident (per-type resolve).
-- `CONFIRM_READS=2`: a plate must be read twice (browser: two distinct frames) before
-  any stolen/violation alert raises. The dashboard "Simulate sighting" button sends twice,
-  as before.
+- `CONFIRM_READS=2`: a plate must be read twice before any stolen/violation alert
+  raises. The dashboard sends each trusted OCR plate twice, 450 ms apart (the device
+  counts a second read only ≥400 ms after the first), and "Simulate sighting" does the same.
 
 ## 7. Security report (the safer option you picked)
 
@@ -211,7 +214,7 @@ Residual risks (honest list):
   practical on these boards — the real boundary is WPA2 + a changed AP password.
 - The PIN lives in `sessionStorage` while the tab is open (standard for this class of
   device; the page escapes all server strings, so its XSS surface is minimal).
-- The throttle table holds 8 IPs; a 9th simultaneously-locked IP is not recorded
+- The throttle table holds 12 IPs; a 13th simultaneously-locked IP is not recorded
   (bounded-memory trade-off, documented in code).
 - **Action required from you:** set your own `CW_ADMIN_PIN` (≥6 chars), `CW_CTL_TOKEN`
   (≥16 chars, same on both boards) and `CW_AP_PASS` in each `config.h` before flashing.
@@ -223,7 +226,7 @@ Residual risks (honest list):
 
 - ESP32-CAM encodes/store at ~10 fps max (was: as fast as possible, every frame);
   native-JPEG ladder removes the re-encode entirely when the sensor cooperates.
-- Browser detection runs on a 512 px downscaled grayscale copy; OCR prep pixels are
+- Browser detection runs on a 512 px downscaled colour copy (grayscale only for OCR); OCR prep pixels are
   capped; canvases are reused instead of allocated per frame/crop/rect.
 - Controller polls with a fixed 512-byte stack/static buffer and in-place parsing —
   no per-poll `String` payload churn (the long-uptime fragmentation risk).

@@ -16,11 +16,18 @@ HEAD_STUB = r'''<script>
 (function(){
   var realFetch = window.fetch ? window.fetch.bind(window) : null;
   window.__realFetch = realFetch;
+  var apiPrefixes = ['/api/', '/capture', '/evidence.jpg'];
   window.fetch = function(url, opts){
-    var u = String(url), h = window.__demo;
-    if (h && h.respond && h.handles.some(function(p){ return u.indexOf(p) === 0; }))
-      return h.respond(u, opts);
-    return realFetch ? realFetch(url, opts) : Promise.reject(new Error('no fetch'));
+    var u = String(url);
+    if (!apiPrefixes.some(function(p){ return u.indexOf(p) === 0; }))
+      return realFetch ? realFetch(url, opts) : Promise.reject(new Error('no fetch'));
+    return new Promise(function(resolve, reject){
+      (function wait(){
+        var h = window.__demo;
+        if (h && h.respond) { try { resolve(h.respond(u, opts)); } catch (e) { reject(e); } return; }
+        setTimeout(wait, 30);
+      })();
+    });
   };
 })();
 </script>
@@ -60,6 +67,8 @@ DEMO = r'''<script>
   pin = 'preview';
   admin = async function(path){
     const p = String(path);
+    const qi = p.indexOf('?');
+    const q = new URLSearchParams(qi >= 0 ? p.slice(qi + 1) : '');
     if (p.indexOf('/api/sim?type=accident') === 0) { demo.acc = true; demo.accId++; }
     else if (p.indexOf('/api/sim?type=ambulance') === 0) demo.amb = true;
     else if (p.indexOf('/api/ambclear') === 0) demo.amb = false;
@@ -68,6 +77,28 @@ DEMO = r'''<script>
     else if (p.indexOf('/api/resolve?type=stl') === 0) demo.stl = false;
     else if (p.indexOf('/api/resolve?type=vio') === 0) { }
     else if (p.indexOf('/api/mute') === 0) demo.mute = !demo.mute;
+    else if (p.indexOf('/api/settings') === 0) {
+      if (q.get('g')) demo.set.g = +q.get('g');
+      if (q.get('r')) demo.set.r = +q.get('r');
+      if (q.get('acap')) demo.set.acap = +q.get('acap');
+    }
+    else if (p.indexOf('/api/list/add') === 0) {
+      const t = q.get('t'), v = q.get('n');
+      if (t && v && demo.lists[t] !== undefined) {
+        const arr = demo.lists[t] ? demo.lists[t].split(',') : [];
+        if (arr.indexOf(v) < 0) arr.push(v);
+        demo.lists[t] = arr.join(',');
+      }
+    }
+    else if (p.indexOf('/api/list/del') === 0) {
+      const t = q.get('t'), v = q.get('n');
+      if (t && demo.lists[t] !== undefined)
+        demo.lists[t] = demo.lists[t].split(',').filter(function(x){ return x && x !== v; }).join(',');
+    }
+    else if (p.indexOf('/api/loc') === 0) {
+      if (q.get('clear') === '1') demo.loc = null;
+      else if (q.get('lat') !== null) demo.loc = { n: q.get('name') || '', lat: +q.get('lat'), lon: +q.get('lon') };
+    }
     syncStrip();
     return 'ok';
   };
@@ -86,10 +117,12 @@ DEMO = r'''<script>
     return { green, left: Math.max(0, left) };
   }
 
-  const demo = { acc: false, amb: false, stl: false, link: true, mute: false, accId: 0 };
+  const demo = { acc: false, amb: false, stl: false, link: true, mute: false, accId: 0,
+    lists: { stolen: 'DL8CAF5678', reg: 'RJ14AB1234', puc: 'RJ14AB1234' },
+    set: { g: 15000, r: 15000, acap: 45000 },
+    loc: { n: 'MG Road junction', lat: 26.9124, lon: 75.7873 } };
   // Fairness: after an axis crosses, the other axis gets priority, so no
   // direction can starve (the vertical cars never moved without this).
-  let lastAxis = 'v';
   let ticketCounter = 0;
 
   const cars = [
@@ -258,6 +291,9 @@ DEMO = r'''<script>
   window.__overlapCheck = function(n){
     const savedT = lastT, savedPos = cars.map(function(c){ return c.pos; }), savedV = cars.map(function(c){ return c.v; });
     const savedCross = cars.map(function(c){ return c.crossing; });
+    const savedTicket = cars.map(function(c){ return c.ticket; });
+    const savedActive = cars.map(function(c){ return c.wasActive; });
+    const savedCounter = ticketCounter;
     let worst = 0, virtual = performance.now();
     for (let i = 0; i < (n || 4000); i++){
       virtual += 33;
@@ -269,7 +305,8 @@ DEMO = r'''<script>
         if (w > 0 && h > 0) worst = Math.max(worst, (w * h) / Math.min((A.x1 - A.x0) * (A.y1 - A.y0), (B.x1 - B.x0) * (B.y1 - B.y0)));
       }
     }
-    cars.forEach(function(c, k){ c.pos = savedPos[k]; c.v = savedV[k]; c.crossing = savedCross[k]; });
+    cars.forEach(function(c, k){ c.pos = savedPos[k]; c.v = savedV[k]; c.crossing = savedCross[k]; c.ticket = savedTicket[k]; c.wasActive = savedActive[k]; });
+    ticketCounter = savedCounter;
     lastT = savedT;
     return worst;
   };
@@ -327,10 +364,10 @@ DEMO = r'''<script>
       nAcc: 2, nAmb: 5, nStl: 1, nVio: 3, mute: demo.mute ? 1 : 0,
       fps: 9.8, ip: '192.168.4.1',
       ctrl: { on: demo.link ? 1 : 0, l: l, t: e.left },
-      set: { g: 15000, r: 15000, acap: 45000 },
+      set: demo.set,
       dem: { veh: 4, mov: 2, stop: 2, wait: 8, fresh: 1 },
-      loc: { n: 'MG Road junction', lat: 26.9124, lon: 75.7873 },
-      stolen: 'DL8CAF5678', reg: 'RJ14AB1234', puc: 'RJ14AB1234',
+      loc: demo.loc,
+      stolen: demo.lists.stolen, reg: demo.lists.reg, puc: demo.lists.puc,
       seen: [['RJ14AB1234', 0], ['DL8CAF5678', 1], ['KA05MN4321', 2]],
       ev: [
         ['23:12:40', 'Ambulance detected: green corridor'],
@@ -345,10 +382,10 @@ DEMO = r'''<script>
 
   window.__demo = {
     handles: ['/api/state', '/api/s', '/capture', '/evidence.jpg', '/api/'],
-    respond: function(u){
+    respond: function(u, opts){
       if (u.indexOf('/api/state') === 0) return text(stateJson());
-      if (u.indexOf('/api/s') === 0)     return text('0,0,0,----,192.168.4.1,0,15000,15000,1,1');
-      if (u.indexOf('/capture') === 0)   return simCam ? jpgResponse() : window.__realFetch(u);
+      if (u === '/api/s' || u.indexOf('/api/s?') === 0) return text('0,0,0,----,192.168.4.1,0,15000,15000,1,1');
+      if (u.indexOf('/capture') === 0)   return simCam ? jpgResponse() : window.__realFetch(u, arguments[1]);
       if (u.indexOf('/evidence.jpg') === 0) return jpgResponse();
       if (u.indexOf('/api/') === 0)      return text('ok');
       return text('?');

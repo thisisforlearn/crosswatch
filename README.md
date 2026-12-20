@@ -22,7 +22,8 @@ Author: **Vaibhav**
   plate lists and settings in NVS, and answers the controller's polls with accident /
   ambulance / stolen-vehicle state and dynamic green/red durations.
 - **ESP8266 controller** (`firmware/controller/`) — connects to the CrossWatch AP, drives
-  the red and green relays (open-drain, active-low), the buzzer and the SSD1306/SH1106
+  the red and green relays (push-pull, active-low by default; open-drain is opt-in
+  and needs pull-ups on the relay board), the buzzer and the SSD1306/SH1106
   OLED. It cycles autonomously if the camera link drops; an accident hold stays latched
   until the camera confirms "clear" three polls in a row.
 - **Browser dashboard** (served from `firmware/esp32_cam/page.h`) — shows the live camera,
