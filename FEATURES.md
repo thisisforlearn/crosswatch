@@ -193,7 +193,8 @@ What changed:
   `change-me…`, any case) are refused — auth returns 503 and, for the AP password, the
   access point **does not start at all** rather than broadcasting a published password.
   Filled `config.h` files are git-ignored; committed templates contain placeholders
-  that fail closed; a local test asserts no `1981`/`12345678` literals in committed code.
+  that fail closed; a local test asserts that the values in `config.h` never appear in
+  any committed file.
 - Rate limiting is per-IP (5 wrong PINs → 60 s lock), headerless requests get a bare
   401 without counting (a not-yet-logged-in dashboard can no longer lock the device),
   wrong guesses on `/capture`/`/evidence` count in the same tracker (no free oracle),
@@ -214,9 +215,9 @@ Residual risks (honest list):
   (bounded-memory trade-off, documented in code).
 - **Action required from you:** set your own `CW_ADMIN_PIN` (≥6 chars), `CW_CTL_TOKEN`
   (≥16 chars, same on both boards) and `CW_AP_PASS` in each `config.h` before flashing.
-  The local `config.h` copies left in the workspace use PIN `198100` and token
-  `crosswatch-local-controller-token` so the device boots with auth working — change
-  them; they are git-ignored and were never committed.
+  The local `config.h` copies in the workspace hold freshly rotated values (git-ignored,
+  never committed); set your own before flashing. Earlier values that appeared in this
+  report were rotated on 2026-12-20 and must be considered burned.
 
 ## 8. Performance changes
 

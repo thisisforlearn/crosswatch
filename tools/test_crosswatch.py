@@ -74,6 +74,35 @@ check('/api/settings route', '"/api/settings"' in esp32)
 check('/api/demand route', '"/api/demand"' in esp32)
 check('dashboard posts demand', '/api/demand?' in page.replace(' ', ''))
 
+# 11. The secrets in the local (git-ignored) config.h must never appear in any committed file.
+secret_files = [r'firmware/esp32_cam/config.h', r'firmware/controller/config.h']
+secrets = []
+for sf in secret_files:
+    fp = os.path.join(ROOT, sf)
+    if os.path.exists(fp):
+        for line in open(fp, encoding='utf-8'):
+            m = re.match(r'\s*#define\s+(CW_ADMIN_PIN|CW_CTL_TOKEN|CW_AP_PASS)\s+"([^"]+)"', line)
+            if m:
+                secrets.append((m.group(1), m.group(2)))
+scan_files = []
+for dirpath, dirnames, filenames in os.walk(ROOT):
+    dirnames[:] = [d for d in dirnames if d not in ('.git', '.audit', '__pycache__', 'node_modules')]
+    for fn in filenames:
+        if fn == 'config.h' or fn.endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp', '.exe')):
+            continue
+        scan_files.append(os.path.join(dirpath, fn))
+for key, val in secrets:
+    leaked = []
+    for f in scan_files:
+        try:
+            if val in open(f, encoding='utf-8', errors='ignore').read():
+                leaked.append(os.path.relpath(f, ROOT))
+        except OSError:
+            pass
+    check(f'{key} value never committed', not leaked)
+    if leaked:
+        print('   leaked in:', leaked)
+
 print()
 if failures:
     print(f'{len(failures)} FAILURE(S):'); [print(' -', f) for f in failures]; sys.exit(1)
